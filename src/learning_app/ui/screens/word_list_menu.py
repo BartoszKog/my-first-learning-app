@@ -13,6 +13,9 @@ from learning_app.data.constants import (
     CARD_ID_COLUMN,
     CHECKS_COLUMN,
     EXAMPLE_SENTENCE_COLUMN,
+    LAST_CHECKED_AT_COLUMN,
+    LAST_CHECKED_STEP_COLUMN,
+    STREAK_COLUMN,
     PartsOfSpeech,
     StatsColumns,
     WordDefinitions,
@@ -257,7 +260,13 @@ class WordContainer(ft.Container):
         # dropping NaN values
         words_row = words_row.dropna()
 
-        non_content_columns = set(stats_columns) | {CHECKS_COLUMN, CARD_ID_COLUMN}
+        non_content_columns = set(stats_columns) | {
+            CHECKS_COLUMN,
+            CARD_ID_COLUMN,
+            STREAK_COLUMN,
+            LAST_CHECKED_STEP_COLUMN,
+            LAST_CHECKED_AT_COLUMN,
+        }
         for _col in list(words_row.index):
             if _col in non_content_columns:
                 continue

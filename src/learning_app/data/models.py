@@ -45,6 +45,7 @@ class LearningSet(SQLModel, table=True):
     queue_size: int | None = None
     # ``"off"``, ``"after_check"``, or ``"hint"``. Definitions sets only.
     example_mode: str | None = None
+    practice_step: int = 0
 
 
 class Card(SQLModel, table=True):
@@ -79,6 +80,9 @@ class Card(SQLModel, table=True):
     good_answers_in_a_row: bool = False
     word_to_learn: bool = False
     checks: int = 0
+    streak: int = 0
+    last_checked_step: int = 0
+    last_checked_at: datetime | None = None
 
 
 class SetOpened(SQLModel, table=True):

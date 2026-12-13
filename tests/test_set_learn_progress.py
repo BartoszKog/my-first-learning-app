@@ -85,6 +85,21 @@ def test_get_set_learn_progress_correct_after_wrong_counts_as_half(isolated_csv_
     assert get_set_learn_progress("relearned_words.csv") == (3, 8)
 
 
+def test_get_set_learn_progress_two_in_a_row_hard_card_counts_as_three_quarters(
+    isolated_csv_dir: Path,
+):
+    row = _words_row(to_learn=True)
+    row[StatsColumns.GOOD_ANSWER.value] = True
+    row[StatsColumns.GOOD_ANSWERS_IN_A_ROW.value] = True
+    row[StatsColumns.WORD_TO_LEARN.value] = True
+    row[StatsColumns.CORRECT_ANSWERS.value] = 2
+    df = pd.concat([create_empty_set("words"), pd.DataFrame([row])], ignore_index=True)
+    save_set(df, "two_streak_hard_words.csv")
+
+    # 1/1/1 (0.75) → 3/4
+    assert get_set_learn_progress("two_streak_hard_words.csv") == (3, 4)
+
+
 def test_get_set_learn_progress_all_known_is_complete(isolated_csv_dir: Path):
     df = pd.concat(
         [

@@ -216,7 +216,8 @@ def test_retry_until_correct_accepts_rely_phrase(
 
     screen.word.value = "nope"
     screen.on_check_click(SimpleNamespace())
-    assert screen._get_check_button_text() == "Try again"
+    assert screen._get_check_button_text() == "Next"
+    assert screen.pb.current_qty == 0
     screen.on_check_click(SimpleNamespace())
     assert screen._get_check_button_text() == "Check"
     assert screen.word.value == ""
@@ -226,7 +227,7 @@ def test_retry_until_correct_accepts_rely_phrase(
     assert screen._get_check_button_text() == "Next", _mismatch(
         expected, typed, False, True
     )
-    assert screen._retrying_after_wrong is False
+    assert screen.pb.current_qty == 1
 
 
 def test_word_formation_check_accepts_rely_phrase(

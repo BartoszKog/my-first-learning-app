@@ -7,15 +7,16 @@ from learning_app.data.set_settings import effective_set_settings
 from learning_app.ui.keyboard_shortcuts import pop_ctrl_enter_action, push_ctrl_enter_action
 from learning_app.ui.page_functions import create_alert_dialog
 
-_SESSION_PRIMARY_LABELS = frozenset({"Check", "Try again", "Next"})
+_SESSION_PRIMARY_LABELS = frozenset({"Check", "Next"})
 
 
 class BaseWordField(ft.Column):
     """Shared learn menu and session loop over one ``AppData`` set.
 
     Subclasses supply visible fields and buttons. This base owns starting and
-    stopping a session, checking answers, advancing the practice group, and
-    offering progress reset when every row is learned.
+    stopping a session, checking answers, advancing the practice group,
+    re-queueing missed cards later in the session when ``retry_until_correct``
+    is enabled, and offering progress reset when every row is learned.
 
     Args:
         file_name: Set basename or path loaded into ``AppData``.
@@ -34,8 +35,9 @@ class BaseWordField(ft.Column):
         self._app_page = page
         self.session = session
         self._session_active = False
-        self._retrying_after_wrong = False
-        self._progress_pending = False
+        self._session_graded_indexes: set[object] = set()
+        self._session_fail_counts: dict[object, int] = {}
+        self._session_retry_base_offsets: dict[object, int] = {}
         self._ctrl_enter_registered = False
         self.lock = threading.Lock()
 
@@ -156,14 +158,24 @@ class BaseWordField(ft.Column):
             self.controls.extend(self.active_controls)
             self.update()
             self.pb.reset()
-            self._retrying_after_wrong = False
-            self._progress_pending = False
+            self._session_graded_indexes = set()
+            self._session_fail_counts = {}
+            self._session_retry_base_offsets = {}
+            self.on_session_start()
             self._set_check_button_text("Check")
             length = self.words.draw_index_group(save_indexes_in_class_art=True)
             self.pb.set_max_qty(length)
             self.set_next_word()
         else:
             self.show_all_words_learned_dialog()
+
+    def _compute_retry_offset(self, index, prior_mistakes: int) -> int:
+        if index not in self._session_retry_base_offsets:
+            self._session_retry_base_offsets[index] = 2 if prior_mistakes >= 1 else 3
+        base_offset = self._session_retry_base_offsets[index]
+        fail_count = self._session_fail_counts.get(index, 0) + 1
+        self._session_fail_counts[index] = fail_count
+        return max(1, base_offset - (fail_count - 1))
 
     def on_check_click(self, e):
         with self.lock:
@@ -172,55 +184,55 @@ class BaseWordField(ft.Column):
                 self.checkButton.disabled = True
                 self.update()
                 all_correct = self.compare_all_words()
-                if self._retrying_after_wrong:
-                    if all_correct:
-                        self._retrying_after_wrong = False
-                        self._set_check_button_text("Next")
-                    else:
-                        self._set_check_button_text("Try again")
-                else:
+                idx = self.words.current_word_index
+                already_graded = idx in self._session_graded_indexes
+                prior_mistakes = self.words.row_mistakes(idx)
+
+                if not already_graded:
+                    self._session_graded_indexes.add(idx)
                     if all_correct:
                         self.words.good_answer_at_current_row()
-                        self._set_check_button_text("Next")
                     else:
                         self.words.bad_answer_at_current_row()
-                        if effective_set_settings(self.file_name).retry_until_correct:
-                            self._retrying_after_wrong = True
-                            self._progress_pending = True
-                            self._set_check_button_text("Try again")
-                        else:
-                            self._set_check_button_text("Next")
-                    if not self._progress_pending:
-                        self.pb.increase()
+
+                if all_correct:
+                    self.on_card_completed(idx)
+                    self.pb.increase()
+                elif effective_set_settings(self.file_name).retry_until_correct:
+                    offset = self._compute_retry_offset(idx, prior_mistakes)
+                    self.on_card_retry_scheduled(idx)
+                    self.words.requeue_current_row(offset)
+                else:
+                    self.pb.increase()
+
+                self._set_check_button_text("Next")
                 self.checkButton.disabled = False
                 self.update()
             elif button_text == "Next":
                 self.checkButton.disabled = True
                 self.update()
-                if self._progress_pending:
-                    self._progress_pending = False
-                    self.pb.increase()
-                self._retrying_after_wrong = False
                 self._set_check_button_text("Check")
                 self.set_next_word()
                 self.checkButton.disabled = False
                 self.update()
-            elif button_text == "Try again":
-                self.checkButton.disabled = True
-                self.update()
-                self.prepare_retry()
-                self._set_check_button_text("Check")
-                self.checkButton.disabled = False
-                self.update()
 
     def _answer_is_revealed(self) -> bool:
-        return self._get_check_button_text() in {"Next", "Try again"}
+        return self._get_check_button_text() == "Next"
+
+    def on_session_start(self):
+        """Reset subclass per-session state when a new round starts."""
+        return
+
+    def on_card_retry_scheduled(self, index):
+        """Called when ``index`` is re-queued for a deferred retry in this session."""
+        return
+
+    def on_card_completed(self, index):
+        """Called when ``index`` is answered correctly in this session."""
+        return
 
     def compare_all_words(self):
         raise NotImplementedError("This method should be overridden in subclasses")
 
     def set_next_word(self):
-        raise NotImplementedError("This method should be overridden in subclasses")
-
-    def prepare_retry(self):
         raise NotImplementedError("This method should be overridden in subclasses")

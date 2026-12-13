@@ -24,19 +24,25 @@ when a learn session starts; they do not reimplement queue rules.
 
 ## Statistics columns
 
-Each set row stores four columns from `StatsColumns`. `checks` counts graded
-Checks on that card (bad answers are `checks - correct_answers`). The queue
-and the progress bar do not read it; `WordListMenu`'s **Hardest** chip uses
-`checks` and `correct_answers` to rank cards with mistakes. Both answer helpers
-increment it, then write that card and the open visit when one exists.
+Each set row stores four columns from `StatsColumns`, plus `checks` and three
+scheduling columns (`streak`, `last_checked_step`, `last_checked_at`). `checks`
+counts graded Checks on that card (bad answers are `checks - correct_answers`),
+used by both the queue/mastery rules and `WordListMenu`'s **Hardest** chip.
+Each `LearningSet` also stores a monotonic `practice_step` counter that
+advances on every graded Check in that set. Both answer helpers update these
+fields, then write that card, the set's `practice_step`, and the open visit
+when one exists.
 
 | Column | Type | Meaning in the algorithm |
 | --- | --- | --- |
 | `correct_answers` | int | Lifetime count of correct answers for the row |
 | `good_answer` | bool | Whether the latest answer was correct |
-| `good_answers_in_a_row` | bool | Whether consecutive correct answers have been confirmed |
-| `word_to_learn` | bool | Whether the row is prioritized for practice |
-| `checks` | int | Graded Checks. Not used to choose the next group; read by `WordListMenu`'s **Hardest** chip |
+| `good_answers_in_a_row` | bool | Whether at least two consecutive answers were correct |
+| `word_to_learn` | bool | Whether the row still needs the 3-streak confirmation path |
+| `checks` | int | Graded Checks (`mistakes = checks - correct_answers`) |
+| `streak` | int | Consecutive correct answers; reset to `0` on a wrong Check |
+| `last_checked_step` | int | Set `practice_step` of the last graded Check (`0` if never checked) |
+| `last_checked_at` | datetime | UTC timestamp of the last graded Check (for future SRS scheduling) |
 
 Developers often write the three booleans as `good_answer` /
 `good_answers_in_a_row` / `word_to_learn`, abbreviated `G/S/W` or as a
@@ -44,39 +50,54 @@ Developers often write the three booleans as `good_answer` /
 
 | Named state | `G/S/W` | Typical meaning |
 | --- | --- | --- |
-| Unknown | `0/0/1` | Failed recently; marked to learn |
-| Unverified | `0/0/0` | Not yet confirmed through practice |
-| Unconfirmed known | `1/0/0`, `1/0/1`, `1/1/1` | Correct recently but not fully learned |
-| Known | `1/1/0` | Correct streak confirmed; not marked to learn |
+| Unknown | `0/0/1` | Failed recently; marked to learn (`streak == 0`) |
+| Unverified | `0/0/0` | Not yet confirmed through practice (`streak == 0`) |
+| Unconfirmed known | `1/0/0`, `1/0/1`, `1/1/1` | Correct recently (`streak` 1 or 2) but not yet Known |
+| Known | `1/1/0` | Required consecutive streak reached (2 without mistakes, 3 after a mistake) |
 
 `number_of_known_words()` counts the Known triple. Progress reset uses
-module-level `set_default_progress(file_name)`, which sets the four columns
-and `checks` back to their defaults (`0` / `False` / `False` / `False` / `0`).
-Visit rows stay.
+module-level `set_default_progress(file_name)`, which sets the four columns,
+`checks`, `streak`, `last_checked_step`, `last_checked_at`, and the set's
+`practice_step` back to their defaults. Visit rows stay.
 
 ## Drawing a practice group
 
-`draw_index_group()` builds the row indexes for the current round. Group size
-is that set's effective `queue_size`. A `NULL` override uses the Settings
-slider for the set's kind (`LearnPreferences`); a stored value is clamped to
-the same range:
+`draw_index_group()` builds the row indexes for the current round without
+mutating row order in `self.words`. Group size is that set's effective
+`queue_size`. A `NULL` override uses the Settings slider for the set's kind
+(`LearnPreferences`); a stored value is clamped to the same range:
 
 | Kind | Settings label | Range | Default |
 | --- | --- | --- | --- |
 | `words` | Word formations | 3–10 | 5 |
 | `definitions` | Definitions | 4–15 | 10 |
 
-`AppData.__init__` sets `kind` before the first draw, so a new session uses
-the set's limit. A change on Settings or on `/set/settings` applies the next
-time `draw_index_group` runs (session start and a new `AppData`). The group
-already drawn stays as it is.
+`AppData.__init__` sets `kind` and loads `practice_step` before the first draw,
+so a new session uses the set's limit. A change on Settings or on
+`/set/settings` applies the next time `draw_index_group` runs (session start
+and a new `AppData`). The group already drawn stays as it is.
 
-1. Take rows in the Unknown state (`0/0/1`).
-2. If the group is still shorter than the limit, add Unverified rows
-   (`0/0/0`), preferring lower `correct_answers`.
-3. If still short, add Unconfirmed-known combinations, again preferring lower
-   `correct_answers`.
-4. Sample at most that many indexes into `current_group_of_indexes`.
+To avoid burying confirmations behind dozens of unseen cards in larger sets,
+`draw_index_group()` caps the active in-progress working set at
+`working_cap = 3 * queue_size` and applies difficulty-based cooldowns measured
+against `practice_step - last_checked_step`:
+
+- `0/0/1` (failed): cooldown `0` (due immediately on the next round).
+- `1/0/1` (hard, `streak == 1`): cooldown `queue_size` (~1 round later).
+- `1/0/0` (easy, `streak == 1`) and `1/1/1` (hard, `streak == 2`): cooldown
+  `2 * queue_size` (~2 rounds later).
+
+Selection fills up to `queue_size` in three steps:
+
+1. Add due active rows (`elapsed >= cooldown`), prioritizing `0/0/1`, then
+   hard `1/0/1` / `1/1/1`, then easy `1/0/0` (breaking ties by more mistakes,
+   more overdue steps, and fewer `correct_answers`).
+2. While `active_count < working_cap`, fill remaining slots with Unverified
+   rows (`0/0/0`), preferring lower `correct_answers`.
+3. If the group is still shorter than `queue_size` (for example, `working_cap`
+   is full or the set is small), fill from remaining waiting active rows
+   ordered by oldest `last_checked_step` first.
+4. Shuffle the selected indexes into `current_group_of_indexes`.
 
 ```python
 count = self.words.draw_index_group(save_indexes_in_class_art=True)
@@ -85,34 +106,40 @@ if count == 0:
     ...
 ```
 
-When `save_indexes_in_class_art=True`, the drawn indexes are also stored on
-`AppData.last_group_of_indexes` for UI helpers such as
-`was_this_index_drawn()` (the learn menu **Previous session** chip). That list
-is kept when leaving a session — including forced back — so the chip still
+When `save_indexes_in_class_art=True`, a snapshot of the initially drawn unique
+indexes is also stored on `AppData.last_group_of_indexes` for UI helpers such
+as `was_this_index_drawn()` (the learn menu **Previous session** chip). That
+list is kept when leaving a session — including forced back — so the chip still
 reflects the queue the user had started. Leaving the learn menu via its Back
 button clears the list through `delete_last_group_of_indexes()`.
 
 `draw_new_row()` advances through the group. `it_is_not_last_index_of_group()`
 reports whether more indexes remain before the group is cleared.
+`requeue_current_row(offset)` inserts the current row index later in
+`current_group_of_indexes` for deferred retries.
 
 ## Answer transitions
 
-Both answer helpers mutate the current row and persist that card immediately.
+Both answer helpers mutate the current row, advance `practice_step`, and
+persist that card immediately.
 
 ### Correct: `good_answer_at_current_row()`
 
-- Increments `correct_answers`.
-- Sets `good_answer` to `True`.
-- If the previous answer was already correct, sets `good_answers_in_a_row`
-  to `True`.
-- Special cases clear `word_to_learn` when the row has completed the
-  confirmation path used by the queue (see implementation for the
-  `1/1/1` and `1/0/1` branches).
+- Increments `correct_answers`, `checks`, `streak`, and `practice_step`.
+- Records `last_checked_step` and UTC `last_checked_at`.
+- Sets `required_streak = 3` when the card has any lifetime mistakes
+  (`checks - correct_answers >= 1`) or entered with `word_to_learn == True`;
+  otherwise `required_streak = 2`.
+- Sets `good_answer = True`, `good_answers_in_a_row = (streak >= 2)`, and
+  `word_to_learn = (required_streak == 3 and streak < required_streak)`.
+  - Clean card path: `0/0/0` -> `1/0/0` -> `1/1/0` (Known in 2).
+  - Hard card path: `0/0/1` -> `1/0/1` -> `1/1/1` -> `1/1/0` (Known in 3).
 
 ### Incorrect: `bad_answer_at_current_row()`
 
-- Sets `good_answer` and `good_answers_in_a_row` to `False`.
-- Sets `word_to_learn` to `True` so the next draw prioritizes the row.
+- Resets `streak` to `0`, increments `checks` and `practice_step`, and records
+  `last_checked_step` and UTC `last_checked_at`.
+- Sets `G/S/W` to `0/0/1` so the next round prioritizes the row.
 
 ```python
 if answer_ok:
@@ -121,29 +148,31 @@ else:
     self.words.bad_answer_at_current_row()
 ```
 
-Those helpers run on the **first** Check of a card. When Settings **Retype
-until correct** is off, Check then becomes Next and the queue advances as
-usual.
+Those helpers run only on the **first** Check of a card in a session.
 
 ## Retry until correct {#retry-until-correct}
 
-Retry is a UI flag, not an `AppData` rule. Check reads the set's effective
-`retry_until_correct`: a stored override, or `LearnPreferences` when that
-column is `NULL`. When it is on:
+Retry is a session-level UI rule driven by the set's effective
+`retry_until_correct` (a stored override, or `LearnPreferences` when `NULL`).
+Check always becomes **Next** so the session never blocks on one card. When
+retry is on:
 
-1. The first wrong Check still calls `bad_answer_at_current_row()` once.
-2. Check becomes **Try again**; the same row stays current.
-3. Further Checks only compare the typed answer. They do not increment
-   `correct_answers` or flip `G/S/W` again.
-4. A correct retype unlocks Next. The queue then advances without a second
-   stats write for that card.
-5. The session progress bar counts that card when Next is pressed, not on
-   the first wrong Check. Cards answered on the first Check, and every card
-   when retry is off, count on Check.
+1. The first wrong Check calls `bad_answer_at_current_row()` once and marks the
+   card as already graded for this session.
+2. The card is re-inserted later in the session queue via
+   `AppData.requeue_current_row(offset)`. Base offset is `3` for cards with no
+   prior mistakes and `2` for cards with prior mistakes; repeated misses of the
+   same card in the same session shorten the offset down to `1` (`3 -> 2 -> 1`
+   or `2 -> 1`). If no other cards remain, Next returns to the card directly.
+3. Subsequent Checks of that card in the same session only compare the typed
+   answer and do not write statistics or visit counters again.
+4. The session progress bar increments only when the card is finally answered
+   correctly (or on Check when retry is off).
 
-On word-formation sets, `WordFields.prepare_retry` keeps already-green fields
-filled so only missed forms need typing again. Definitions reset the word
-field and lock the speaker until the next reveal.
+On word-formation sets, `WordFields` saves the card's prompt word and already-
+green fields per session so that when the card returns later, correct fields
+stay filled and locked while only missed fields need typing again. On
+definition sets, a returning card renders identically to its first appearance.
 
 The app default is loaded at startup and edited from Settings. One set can
 store its own value from `/set/settings` — see
@@ -164,18 +193,17 @@ example shows nothing.
 
 Each pair is one blank `_____`, so `{precious time}` is a single blank.
 
-A filled gap shows its first `/` form. Try again restores the blank gaps
-(`_____`) for both `hint` and `after_check`. The next Check fills them again.
+A filled gap shows its first `/` form. When a card returns later in the session
+under `retry_until_correct`, it follows the same rule as its first appearance:
+`hint` shows blank gaps before Check and `after_check` keeps the example hidden
+until Check.
 
-A Check is also correct when the blank gaps are on screen and the typed text
-is every gap in order, separated by spaces, commas, or semicolons. That is
-before Check in `hint`, and on the retype in `after_check` when
-`retry_until_correct` is on. The first Check in `after_check` still requires
-the word, because the gaps stay hidden until Try again. For
-`I {keep} him {in line}.` the gap answer is `keep in line` or `keep, in line`.
-Each gap accepts any of its `/` forms. The field then shows the card's `word`.
-A correct first Check records the same statistics as typing the word. A
-correct retype does not write statistics again.
+A Check is also correct when the blank gaps are on screen (`hint` mode) and the
+typed text is every gap in order, separated by spaces, commas, or semicolons.
+For `I {keep} him {in line}.` the gap answer is `keep in line` or
+`keep, in line`. Each gap accepts any of its `/` forms. The field then shows
+the card's `word`. A correct first Check records the same statistics as typing
+the word. A correct deferred retry does not write statistics again.
 
 The word list shows that filled sentence on a definition card whenever the
 card has an example. Its speaker is on by default and can be turned off in
@@ -191,16 +219,18 @@ Settings or in that set's settings.
 | `progress_points()` / `max_progress_points()` | Weighted learn-menu bar value and its maximum, in quarter-word units |
 | `are_all_words_learned()` | `True` when known count equals total |
 | `get_set_learn_progress(file_name)` | Module helper: `(units, max_units)` in quarter-word weights for Home tiles and the learn-menu bar |
-| `refresh()` | Reload the set from the database into `words` after an external reset |
-| `set_default_progress(file_name)` | Module helper: wipe card stats, including `checks`; visits stay |
+| `refresh()` | Reload the set and `practice_step` from the database into `words` after an external reset |
+| `set_default_progress(file_name)` | Module helper: wipe card stats, scheduling fields, and `practice_step`; visits stay |
 
 `get_set_learn_progress` does not start a learn session. Both it and
 `progress_points()` call `count_progress_units`: Known `1/1/0` rows count as
-`1`, rows whose last answer was correct but are not Known yet (`1/0/0`,
-`1/0/1`, `1/1/1`) as `0.5`, other checked rows (`0/0/1`) as `0.25`, and
-unverified `0/0/0` as `0`, stored as `known * 4 + almost_known * 2 + checked`
-over `total * 4`. A wrong answer on an almost-known row lowers the bar. Home `ContentTile` bars use this
-helper; returning to Home refreshes the tile list so the strip matches the database.
+`1` (`4` units), `1/1/1` rows (hard cards with two consecutive correct answers)
+count as `0.75` (`3` units), `1/0/0` and `1/0/1` rows count as `0.5` (`2`
+units), other checked rows (`0/0/1`) count as `0.25` (`1` unit), and unverified
+`0/0/0` as `0`, stored as `known * 4 + confirmed_two * 3 + almost_known * 2 + checked`
+over `total * 4`. A wrong answer on an almost-known row lowers the bar. Home
+`ContentTile` bars use this helper; returning to Home refreshes the tile list
+so the strip matches the database.
 
 Learn UI uses `are_all_words_learned()` before starting a session and may offer
 `set_default_progress` when every row is Known.

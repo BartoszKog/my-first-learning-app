@@ -26,6 +26,7 @@ class WordFields(BaseWordField):
         field_width = learn_words_field_width(width, page)
 
         self.dict_word_fields: Dict[str, WordField] = {}
+        self._saved_retry_state: dict[object, tuple[str, set[str]]] = {}
 
         self.Word = ft.Text("Word", theme_style=ft.TextThemeStyle.TITLE_LARGE)
         self.verbWord = WordField(label="Verb", width=field_width)
@@ -87,32 +88,49 @@ class WordFields(BaseWordField):
                 all_correct = False
         return all_correct
 
+    def on_session_start(self):
+        self._saved_retry_state = {}
+
+    def on_card_retry_scheduled(self, index):
+        correct_cols = {
+            colname
+            for colname in self.words.colnames_in_WordFields()
+            if self.dict_word_fields[colname].is_indicated_correct()
+        }
+        self._saved_retry_state[index] = (self.Word.value, correct_cols)
+
+    def on_card_completed(self, index):
+        self._saved_retry_state.pop(index, None)
+
     def set_next_word(self):
         if self.words.it_is_not_last_index_of_group():
             self.words.draw_new_row()
-            word_label = rd.choice(self.words.get_current_words_list())
-            if not isinstance(word_label, str):
-                word_label = str(word_label)
-            if "/" in word_label:
-                self.Word.value = rd.choice(word_label.split("/"))
+            idx = self.words.current_word_index
+            saved = self._saved_retry_state.get(idx)
+            if saved is not None:
+                prompt, correct_cols = saved
+                self.Word.value = prompt
+                row = self.words.get_current_row()
+                for colname in self.words.colnames_in_WordFields():
+                    word_field = self.dict_word_fields[colname]
+                    word_field.reset()
+                    if colname in correct_cols and colname in row.index:
+                        word_field.indicate_good_answer(row[colname])
             else:
-                self.Word.value = word_label
-            for colname in self.words.colnames_in_WordFields():
-                self.dict_word_fields[colname].reset()
+                word_label = rd.choice(self.words.get_current_words_list())
+                if not isinstance(word_label, str):
+                    word_label = str(word_label)
+                if "/" in word_label:
+                    self.Word.value = rd.choice(word_label.split("/"))
+                else:
+                    self.Word.value = word_label
+                for colname in self.words.colnames_in_WordFields():
+                    self.dict_word_fields[colname].reset()
             for nan_colname in self.words.colnames_with_nan():
                 self.dict_word_fields[nan_colname].disable()
         else:
             self.menu()
         self.update()
-
-    def prepare_retry(self):
-        for colname in self.words.colnames_in_WordFields():
-            word_field = self.dict_word_fields[colname]
-            if word_field.is_indicated_correct():
-                continue
-            word_field.reset()
-        for nan_colname in self.words.colnames_with_nan():
-            self.dict_word_fields[nan_colname].disable()
 
     def focus_first_empty_input(self):
         for colname in self.words.colnames_in_WordFields():

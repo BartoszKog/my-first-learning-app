@@ -67,11 +67,13 @@ supply the visible fields; `BaseWordField` owns starting/stopping the session,
 calling `good_answer_at_current_row` / `bad_answer_at_current_row` on the
 **first** Check of a card, and resetting progress when all words are learned.
 
-When the set's effective **Retype until correct** is on, a wrong Check stays
-on the same card (`Try again`) until the answer is typed correctly. A `NULL`
-override uses `LearnPreferences`. Extra attempts do not call the answer
-helpers. On word-formation retries, `WordFields.prepare_retry` keeps green
-fields filled and only resets missed forms.
+When the set's effective **Retype until correct** is on, Check still turns into
+**Next** after a wrong answer and re-inserts the missed card later in the same
+session via `AppData.requeue_current_row()` until it is typed correctly. A
+`NULL` override uses `LearnPreferences`. Extra attempts do not call the answer
+helpers. On word-formation cards, `WordFields` saves the prompt and already-
+green fields per session so returning cards keep correct fields filled and
+locked while only resetting missed forms.
 
 A wrong Check replaces the typed text with the stored answer. When the field
 was not blank, `WordField.feedback` (a `Text` each screen places right under
@@ -79,8 +81,7 @@ its field) shows `Your answer:` with the typed letters. Wrong letters are red
 and struck through, and missing letters are inserted in green and
 underlined. The diff comes from `answer_diff.diff_answer` against the closest
 slash alternative. Text too different from the answer is shown without marks.
-`reset`, `disable`, and a correct answer hide it, so Try again and Next start
-clean.
+`reset`, `disable`, and a correct answer hide it, so Next starts clean.
 
 `WordDefinitionField` adds a speaker button to the right of Check. It stays
 disabled until Check reveals the word, then `AppSession.speak` plays the
@@ -105,7 +106,7 @@ its example with the gaps filled when the card has one. The example speaker
 follows `speakers_example` and reads that filled sentence.
 
 **Ctrl+Enter** activates the primary action on these screens: **Start** on the
-word list, and **Check** / **Try again** / **Next** during a learn session.
+word list, and **Check** / **Next** during a learn session.
 After the shortcut (and when a session starts), focus moves to the first empty
 editable answer field so typing can continue without a mouse click. Learn
 screens push that action through `ui/keyboard_shortcuts.py` while mounted.

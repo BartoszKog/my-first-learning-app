@@ -96,7 +96,8 @@ erDiagram
 | `last_used` | Last open of the learn screen. `NULL` means never |
 | `use_count` | Balance copied from the old catalog. Opening the learn screen does **not** increment this column |
 | `source_file_name` | Basename (`Animals_words.csv`). Unique. This is how routes, tiles, and helpers find the row. `NULL` only if a row is created with no name |
-| eight override columns | See [Per-set settings](#per-set-settings). `NULL` inherits the app setting |
+| `practice_step` | Monotonic counter of graded Checks in this set, used by queue cooldowns; reset to `0` by `set_default_progress` |
+| nine override columns | See [Per-set settings](#per-set-settings). `NULL` inherits the app setting |
 
 The tile **use count** is `use_count` plus the number of `set_opened` rows.
 `record_set_use()` sets `last_used` and inserts one visit. It does not add 1
@@ -117,16 +118,17 @@ and edit UIs still skip them.
 | `position` | Row order. Unique together with `set_id` |
 | content | `verb`, `person`, `thing`, `adjective`, `adverb`, `definition`, `word`. Definition cards also have optional `example_sentence` |
 | `correct_answers`, `good_answer`, `good_answers_in_a_row`, `word_to_learn` | The four queue statistics. Unchanged by this store |
-| `checks` | How many times the card was graded. Bad answers are `checks - correct_answers`. The queue and the progress bar do not read it |
+| `checks` | How many times the card was graded. Bad answers are `checks - correct_answers`, used by queue/mastery rules and the Hardest chip |
+| `streak`, `last_checked_step`, `last_checked_at` | Internal scheduling columns: consecutive correct count, `practice_step` of the last graded Check, and UTC timestamp of the last graded Check. Omitted from CSV exports |
 
 `checks` is not a member of `StatsColumns`, so an older CSV or a demo template
 without that column still validates as a file that has statistics.
-`CARD_ID_COLUMN` (`card_id`) travels on the DataFrame so a later save can keep
-the same card. It is not written to an exported CSV.
+`CARD_ID_COLUMN` (`card_id`) and the internal scheduling columns (`streak`,
+`last_checked_step`, `last_checked_at`) travel on the DataFrame during a learn
+session and are omitted from exported CSVs.
 
-A graded Check updates that one card by id. It does not rewrite the whole
-frame. Rewriting after `draw_index_group` would store the sorted order as new
-positions.
+A graded Check updates that one card by id and advances `learning_set.practice_step`
+in the same transaction. It does not rewrite the whole frame.
 
 ### `set_opened`
 
@@ -137,10 +139,11 @@ the learn route stays on the stack. The open visit id is remembered in the
 process. The router drops it when `/set/learn` leaves the stack
 (`retain_open_visits`).
 
-Each graded Check increments `checks` on the card and, when a visit is open,
-on that visit. A correct Check also increments the visit's
-`correct_answers`. Try again, Next, and a draw without Check do not write.
-`set_default_progress` zeros card statistics, including `checks`, and leaves
+Each graded Check (the first Check of a card in a session) increments `checks`
+on the card and, when a visit is open, on that visit. A correct first Check
+also increments the visit's `correct_answers`. Deferred retries in the same
+session, Next, and a draw without Check do not write. `set_default_progress`
+zeros card statistics, scheduling columns, and `practice_step`, and leaves
 visit rows alone. Old `use_count` values are not turned into visit rows.
 
 Killing the app keeps counters that were already flushed. The next open is a
@@ -275,7 +278,8 @@ returns the weighted Home / learn-menu bar values described in
 A missing set returns `(0, 0)`.
 
 Export builds CSV bytes from the database (`index=True`), includes `checks`,
-and drops `card_id`. Import keeps `checks` when the user keeps statistics and
+and drops `card_id` plus internal scheduling columns (`streak`,
+`last_checked_step`, `last_checked_at`). Import keeps `checks` when the user keeps statistics and
 the column is present. When they keep statistics and the column is absent,
 `checks` is copied from `correct_answers`. A reset, or a file without usable
 statistics, stores `checks` as 0. `checks` is not an unnecessary extra column.

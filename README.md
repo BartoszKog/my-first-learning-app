@@ -77,26 +77,31 @@ The application uses an advanced learning algorithm visualized in the graph belo
 
 Words are queued for learning according to the following states:
 
-| State                    | Code                | Description                                                       |
-| ------------------------ | ------------------- | ----------------------------------------------------------------- |
-| **Unknown**              | 0/0/1               | Words verified as unknown                                         |
-| **Unverified**           | 0/0/0               | Words that have not yet been verified                             |
-| **Unconfirmed as known** | 1/0/0, 1/0/1, 1/1/1 | Words marked as correctly answered but not yet confirmed as known |
-| **Known**                | 1/1/0               | Words answered correctly twice in a row                           |
+| State              | Code          | Description                                                                   |
+| ------------------ | ------------- | ----------------------------------------------------------------------------- |
+| **Unverified**     | 0/0/0         | Words that have not yet been verified                                         |
+| **Unknown**        | 0/0/1         | Words answered incorrectly recently; scheduled again on the very next round   |
+| **Unconfirmed**    | 1/0/0         | Clean words answered correctly once (1 of 2); confirmed after ~2 rounds       |
+| **Relearning**     | 1/0/1, 1/1/1  | Words with a prior mistake needing 3 consecutive correct answers (1/3, 2/3)   |
+| **Known**          | 1/1/0         | Confirmed words: 2 correct in a row without mistakes, or 3 in a row after one |
 
 ### Queuing Process
 
-1. First, words in the **Unknown** state (0/0/1) are selected
-2. If there aren't enough unknown words, **Unverified** words (0/0/0) are added
-3. If more words are still needed, **Unconfirmed as known** words are added
+Each practice round draws up to `queue_size` cards while capping the active in-progress working set at `3 × queue_size` so confirmations are not buried behind unseen cards in larger sets:
+
+1. **Due active cards** enter first based on difficulty cooldowns: **Unknown** (`0/0/1`) immediately, **Relearning 1/3** (`1/0/1`) after ~1 round (`queue_size` checks), and **Unconfirmed** (`1/0/0`) or **Relearning 2/3** (`1/1/1`) after ~2 rounds (`2 × queue_size` checks).
+2. **Unverified** (`0/0/0`) cards fill remaining slots while the active working set is below `3 × queue_size`.
+3. If slots still remain (for example on a small set or when the active pool is full), remaining active cards are added oldest-first.
+
+With **Retype until correct** enabled, a wrong answer advances via **Next** and re-inserts the missed card later in the same session (after 3 → 2 → 1 other cards, or 2 → 1 for cards with prior mistakes) until typed correctly.
 
 ### Explanation of State Codes (0/0/0)
 
 State codes (e.g., 0/0/0) represent the following word attributes:
 
 - First digit: whether the word was answered correctly in the last attempt (0 - no, 1 - yes)
-- Second digit: whether the word was answered correctly in a row (0 - no, 1 - yes)
-- Third digit: whether the word is marked as requiring learning (0 - no, 1 - yes)
+- Second digit: whether the word has at least two consecutive correct answers (0 - no, 1 - yes)
+- Third digit: whether the word is on the 3-streak learning path after a mistake (0 - no, 1 - yes)
 
 ## 📊 File Formats
 

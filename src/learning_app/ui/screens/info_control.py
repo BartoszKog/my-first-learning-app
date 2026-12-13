@@ -1,12 +1,24 @@
 import flet as ft
 
 from learning_app.data.constants import MAX_ROWS
+from learning_app.ui.app_theme import AppTheme
 from learning_app.ui.layout_metrics import LayoutMetrics
 from learning_app.ui.routable_screen import RoutableScreenMixin
 
 
 class InfoControl(RoutableScreenMixin, ft.Container):
-    MD_TEXT = f"""
+    GRAPH_LIGHT_ASSET = "graph_light.png"
+    GRAPH_DARK_ASSET = "graph_dark.png"
+
+    @classmethod
+    def graph_asset_for_theme(cls) -> str:
+        """Return the transparent algorithm graph matching the active theme."""
+        return cls.GRAPH_DARK_ASSET if AppTheme.is_dark_mode() else cls.GRAPH_LIGHT_ASSET
+
+    @classmethod
+    def build_markdown_text(cls) -> str:
+        graph_asset = cls.graph_asset_for_theme()
+        return f"""
 # About the App
 
 This app is designed for effective learning of words and definitions. It allows you to import your own study sets, track your progress, and export data.
@@ -15,7 +27,7 @@ This app is designed for effective learning of words and definitions. It allows 
 
 The app utilizes a learning algorithm visualized in the following graph:
 
-![Learning Algorithm](graph.png)
+![Learning Algorithm]({graph_asset})
 
 ## Word Learning Queue
 
@@ -115,7 +127,7 @@ If you are interested in the source code of this application, please visit our r
 
         # Create markdown component
         markdown = ft.Markdown(
-            self.MD_TEXT,
+            self.build_markdown_text(),
             on_tap_link=lambda e: e.page.launch_url(e.data),
             extension_set=ft.MarkdownExtensionSet.GITHUB_FLAVORED,
         )

@@ -71,7 +71,11 @@ This application was designed with effective vocabulary and definition learning 
 
 The application uses an advanced learning algorithm visualized in the graph below:
 
-<img src="src/assets/graph.png" alt="Learning Algorithm" width="500">
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="src/assets/graph_dark.png">
+  <source media="(prefers-color-scheme: light)" srcset="src/assets/graph_light.png">
+  <img alt="Learning Algorithm" src="src/assets/graph_light.png" width="500">
+</picture>
 
 ### Word Learning Queue
 

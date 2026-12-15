@@ -73,7 +73,9 @@ session via `AppData.requeue_current_row()` until it is typed correctly. A
 `NULL` override uses `LearnPreferences`. Extra attempts do not call the answer
 helpers. On word-formation cards, `WordFields` saves the prompt and already-
 green fields per session so returning cards keep correct fields filled and
-locked while only resetting missed forms.
+locked while only resetting missed forms, and `session_progress_delta()` adds
+the share of newly correct fields (`1 / answerable`) to the session
+`ProgressBar` without double-counting locked fields.
 
 A wrong Check replaces the typed text with the stored answer. When the field
 was not blank, `WordField.feedback` (a `Text` each screen places right under

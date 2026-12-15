@@ -255,17 +255,18 @@ those defaults. A set can store `retry_until_correct` and `queue_size` on its
 row, and a definitions set can also store `example_mode`; `NULL` keeps the
 app default.
 `BaseWordField` reads the set's effective retry flag during Check: a wrong
-first answer still writes statistics once, then extra attempts stay on the
-same card and do not call `good_answer_at_current_row` /
-`bad_answer_at_current_row`. `draw_index_group` reads the set's effective
-queue size for the next group. Queue rules remain on `AppData` — see
+first answer still writes statistics once and re-queues the card later in the
+same session via `Next`; later attempts in that session do not call
+`good_answer_at_current_row` / `bad_answer_at_current_row`. `draw_index_group`
+reads the set's effective queue size for the next group. Queue rules remain on
+`AppData` — see
 [Learning algorithm](../concepts/learning-algorithm.md#retry-until-correct).
 
 ### Preference keys
 
 | Key | Role |
 | --- | --- |
-| `learn_retry_until_correct` | `"true"` or `"false"`; stay on a card until Check is correct |
+| `learn_retry_until_correct` | `"true"` or `"false"`; re-queue missed cards later in the session until answered correctly |
 | `learn_word_formations_queue_size` | integer string; max practice-queue size for word formations (3–10, default 5) |
 | `learn_definitions_queue_size` | integer string; max practice-queue size for definitions (4–15, default 10) |
 | `learn_example_mode` | `"off"`, `"after_check"`, or `"hint"` (default); when a definition card shows its example sentence |

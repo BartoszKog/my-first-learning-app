@@ -167,7 +167,10 @@ retry is on:
 3. Subsequent Checks of that card in the same session only compare the typed
    answer and do not write statistics or visit counters again.
 4. The session progress bar increments only when the card is finally answered
-   correctly (or on Check when retry is off).
+   correctly (or on Check when retry is off). On word-formation cards the
+   increment is the share of fields newly answered correctly on that Check
+   (one of four fields is 0.25). Fields already locked from an earlier attempt
+   are not counted again, and the attempts on one card still add up to 1.
 
 On word-formation sets, `WordFields` saves the card's prompt word and already-
 green fields per session so that when the card returns later, correct fields

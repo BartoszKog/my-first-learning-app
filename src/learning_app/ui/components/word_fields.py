@@ -1,8 +1,10 @@
 import random as rd
+from fractions import Fraction
 from typing import Dict
 
 import flet as ft
 
+from learning_app.data.set_settings import effective_set_settings
 from learning_app.ui.components.base_word_field import BaseWordField
 from learning_app.ui.components.controls import ProgressBar, WordField
 from learning_app.ui.layout_host import control_is_on_page
@@ -27,6 +29,8 @@ class WordFields(BaseWordField):
 
         self.dict_word_fields: Dict[str, WordField] = {}
         self._saved_retry_state: dict[object, tuple[str, set[str]]] = {}
+        self._check_newly_correct = 0
+        self._check_answerable = 0
 
         self.Word = ft.Text("Word", theme_style=ft.TextThemeStyle.TITLE_LARGE)
         self.verbWord = WordField(label="Verb", width=field_width)
@@ -75,18 +79,36 @@ class WordFields(BaseWordField):
 
     def compare_all_words(self):
         all_correct = True
+        newly_correct = 0
+        answerable = 0
         row_without_nan = self.words.get_current_row()
         for column_name in row_without_nan.index:
             word_field = self.dict_word_fields[column_name]
+            answerable += 1
             if word_field.is_indicated_correct():
                 continue
             word_class = self.words.get_current_row()[column_name]
             if word_field.contain_word(word_class):
                 word_field.indicate_good_answer(word_class)
+                newly_correct += 1
             else:
                 word_field.indicate_bad_answer(word_class)
                 all_correct = False
+        self._check_newly_correct = newly_correct
+        self._check_answerable = answerable
         return all_correct
+
+    def session_progress_delta(self, all_correct: bool) -> Fraction:
+        """Credit each newly correct field as ``1 / answerable`` while retry is on.
+
+        Locked fields from an earlier attempt stay in the denominator and out
+        of the numerator, so the attempts on one card still add up to ``1``.
+        """
+        if not effective_set_settings(self.file_name).retry_until_correct:
+            return Fraction(1)
+        if self._check_answerable <= 0:
+            return Fraction(1 if all_correct else 0)
+        return Fraction(self._check_newly_correct, self._check_answerable)
 
     def on_session_start(self):
         self._saved_retry_state = {}

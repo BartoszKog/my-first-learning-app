@@ -44,7 +44,7 @@ The process of queuing words for each round (up to `queue_size` cards) keeps the
 2. **Unverified** (`0/0/0`) cards fill remaining slots while the active pool is below `3 × queue_size`.
 3. If more cards are still needed, remaining active cards are added oldest-first.
 
-When **Retype until correct** is enabled, a wrong answer advances with **Next** and the missed card returns later in the same session until typed correctly. On word-formation cards, already-correct fields stay filled and locked when the card returns.
+When **Retype until correct** is enabled, a wrong answer advances with **Next** and the missed card returns later in the same session until typed correctly. On word-formation cards, already-correct fields stay filled and locked when the card returns. The session progress bar moves by the share of fields newly answered correctly on that check (one of four fields is 0.25) and still totals 1 when every field is correct.
 
 ### Explanation of State Codes (0/0/0)
 

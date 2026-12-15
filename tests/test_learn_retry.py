@@ -1,5 +1,6 @@
 """Tests for deferred retry-until-correct learn-session Check / Next loop."""
 
+from fractions import Fraction
 from types import SimpleNamespace
 
 import pandas as pd
@@ -361,7 +362,7 @@ def test_words_deferred_retry_keeps_prompt_and_cumulative_correct_fields(
         field.value = row_answers(0)[col] if col == "verb" else "wrong"
     screen.on_check_click(SimpleNamespace())
     assert screen._get_check_button_text() == "Next"
-    assert screen.pb.current_qty == 0
+    assert screen.pb.current_qty == Fraction(1, 5)
     screen.on_check_click(SimpleNamespace())
 
     # Interleave 3 other cards (1, 2, 3), answering all of them correctly.
@@ -391,7 +392,7 @@ def test_words_deferred_retry_keeps_prompt_and_cumulative_correct_fields(
     screen.advWord.value = "wrong"
     screen.on_check_click(SimpleNamespace())
     assert screen._get_check_button_text() == "Next"
-    assert screen.pb.current_qty == 3
+    assert screen.pb.current_qty == Fraction(17, 5)
     screen.on_check_click(SimpleNamespace())
 
     # Card 4 appears (only 1 card left before card 0 returns).
@@ -414,10 +415,73 @@ def test_words_deferred_retry_keeps_prompt_and_cumulative_correct_fields(
     screen.on_check_click(SimpleNamespace())
     assert screen._get_check_button_text() == "Next"
     assert screen.pb.current_qty == 5
+    assert screen.pb.text.value == "Answered: 5/5"
     stats = _stats_row(file_name, row_index=0)
     assert int(stats[StatsColumns.CORRECT_ANSWERS.value]) == 0
     assert int(stats[CHECKS_COLUMN]) == 1
     assert bool(stats[StatsColumns.WORD_TO_LEARN.value]) is True
+
+
+def test_words_one_of_four_fields_adds_quarter_session_progress(
+    isolated_csv_dir, restore_flags, silent_flet_updates
+):
+    from learning_app.ui.components.word_fields import WordFields
+
+    generate_empty_files_data()
+    save_set(
+        pd.DataFrame(
+            {
+                PartsOfSpeech.VERB.value: ["go0"],
+                PartsOfSpeech.PERSON.value: ["walker0"],
+                PartsOfSpeech.THING.value: ["path0"],
+                PartsOfSpeech.ADJECTIVE.value: ["quick0"],
+                PartsOfSpeech.ADVERB.value: [None],
+                StatsColumns.CORRECT_ANSWERS.value: [0],
+                StatsColumns.GOOD_ANSWERS_IN_A_ROW.value: [False],
+                StatsColumns.GOOD_ANSWER.value: [False],
+                StatsColumns.WORD_TO_LEARN.value: [False],
+            }
+        ),
+        "quarter_words.csv",
+    )
+    LearnPreferences.retry_until_correct = True
+    TtsPreferences.auto_speak_definitions = False
+    screen = WordFields("quarter_words.csv", session=True)
+    screen.start()
+
+    screen.verbWord.value = "go0"
+    screen.nounPersonWord.value = "wrong"
+    screen.nounThingWord.value = "wrong"
+    screen.adjWord.value = "wrong"
+    screen.on_check_click(SimpleNamespace())
+
+    assert screen.pb.current_qty == Fraction(1, 4)
+    assert screen.pb.text.value == "Answered: 0.25/1"
+    assert screen.pb.pb.value == 0.25
+    stats = _stats_row("quarter_words.csv")
+    assert int(stats[StatsColumns.CORRECT_ANSWERS.value]) == 0
+    assert int(stats[CHECKS_COLUMN]) == 1
+
+    screen.on_check_click(SimpleNamespace())
+    assert screen.verbWord.is_indicated_correct() is True
+    screen.nounPersonWord.value = "wrong"
+    screen.nounThingWord.value = "wrong"
+    screen.adjWord.value = "wrong"
+    screen.on_check_click(SimpleNamespace())
+    assert screen.pb.current_qty == Fraction(1, 4)
+    assert screen.pb.text.value == "Answered: 0.25/1"
+
+    screen.on_check_click(SimpleNamespace())
+    screen.nounPersonWord.value = "walker0"
+    screen.nounThingWord.value = "path0"
+    screen.adjWord.value = "quick0"
+    screen.on_check_click(SimpleNamespace())
+
+    assert screen.pb.current_qty == 1
+    assert screen.pb.text.value == "Answered: 1/1"
+    stats = _stats_row("quarter_words.csv")
+    assert int(stats[StatsColumns.CORRECT_ANSWERS.value]) == 0
+    assert int(stats[CHECKS_COLUMN]) == 1
 
 
 def test_ctrl_enter_next_focuses_first_empty_field_on_return(

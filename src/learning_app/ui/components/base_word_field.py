@@ -1,4 +1,5 @@
 import threading
+from fractions import Fraction
 
 import flet as ft
 
@@ -197,13 +198,14 @@ class BaseWordField(ft.Column):
 
                 if all_correct:
                     self.on_card_completed(idx)
-                    self.pb.increase()
                 elif effective_set_settings(self.file_name).retry_until_correct:
                     offset = self._compute_retry_offset(idx, prior_mistakes)
                     self.on_card_retry_scheduled(idx)
                     self.words.requeue_current_row(offset)
-                else:
-                    self.pb.increase()
+
+                delta = self.session_progress_delta(all_correct)
+                if delta:
+                    self.pb.increase_by_amount(delta)
 
                 self._set_check_button_text("Next")
                 self.checkButton.disabled = False
@@ -230,6 +232,17 @@ class BaseWordField(ft.Column):
     def on_card_completed(self, index):
         """Called when ``index`` is answered correctly in this session."""
         return
+
+    def session_progress_delta(self, all_correct: bool) -> Fraction:
+        """Share of one card this Check adds to the session progress bar.
+
+        A finished card, and any Check while retry is off, counts as ``1``.
+        A miss with retry on counts as ``0`` until a subclass credits part of
+        the card, as word formations do per field.
+        """
+        if all_correct or not effective_set_settings(self.file_name).retry_until_correct:
+            return Fraction(1)
+        return Fraction(0)
 
     def compare_all_words(self):
         raise NotImplementedError("This method should be overridden in subclasses")

@@ -36,7 +36,7 @@ sync via `BodyRegistry` when both are on-page. Home registers the container
 with `BodyRegistry`; Import/Export does the same for export mode.
 
 On Home, `ContentTile` also draws a bottom progress strip from
-`get_set_learn_progress()` — the same Known / Learned quarter-weights as the
+`get_set_learn_progress()` — the same weighted tenth-word progress as the
 learn-menu bar. Export tiles omit the strip. Returning to Home refreshes the
 shared `TilesContainer` so those bars stay current after a learn session.
 

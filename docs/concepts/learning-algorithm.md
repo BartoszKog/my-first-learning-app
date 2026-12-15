@@ -219,19 +219,20 @@ Settings or in that set's settings.
 | `number_of_known_words()` | Count Known rows (`1/1/0`) |
 | `number_of_learning_words()` | Count rows still in the learning mix |
 | `number_of_all_words()` | Total rows in the loaded set |
-| `progress_points()` / `max_progress_points()` | Weighted learn-menu bar value and its maximum, in quarter-word units |
+| `progress_points()` / `max_progress_points()` | Weighted learn-menu bar value and its maximum, in tenth-word units |
 | `are_all_words_learned()` | `True` when known count equals total |
-| `get_set_learn_progress(file_name)` | Module helper: `(units, max_units)` in quarter-word weights for Home tiles and the learn-menu bar |
+| `get_set_learn_progress(file_name)` | Module helper: `(units, max_units)` in tenth-word weights for Home tiles and the learn-menu bar |
 | `refresh()` | Reload the set and `practice_step` from the database into `words` after an external reset |
 | `set_default_progress(file_name)` | Module helper: wipe card stats, scheduling fields, and `practice_step`; visits stay |
 
 `get_set_learn_progress` does not start a learn session. Both it and
 `progress_points()` call `count_progress_units`: Known `1/1/0` rows count as
-`1` (`4` units), `1/1/1` rows (hard cards with two consecutive correct answers)
-count as `0.75` (`3` units), `1/0/0` and `1/0/1` rows count as `0.5` (`2`
-units), other checked rows (`0/0/1`) count as `0.25` (`1` unit), and unverified
-`0/0/0` as `0`, stored as `known * 4 + confirmed_two * 3 + almost_known * 2 + checked`
-over `total * 4`. A wrong answer on an almost-known row lowers the bar. Home
+`1` (`10` units), `1/0/0` and `1/1/1` rows (one confirmation left to Known)
+count as `0.5` (`5` units), `1/0/1` rows (hard cards with one consecutive
+correct answer) count as `0.3` (`3` units), other checked rows (`0/0/1`) count
+as `0.1` (`1` unit), and unverified `0/0/0` as `0`, stored as
+`known * 10 + one_step_left * 5 + relearning_one * 3 + checked` over
+`total * 10`. A wrong answer on an unconfirmed-known row lowers the bar. Home
 `ContentTile` bars use this helper; returning to Home refreshes the tile list
 so the strip matches the database.
 

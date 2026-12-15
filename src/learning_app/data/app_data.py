@@ -386,46 +386,48 @@ def set_default_progress(file_name: str) -> None:
     reset_card_progress(file_name)
 
 
-PROGRESS_UNITS_PER_WORD = 4
+PROGRESS_UNITS_PER_WORD = 10
 
 
 def count_progress_units(data: pd.DataFrame) -> int:
-    """Return weighted progress of ``data`` in quarter-word units.
+    """Return weighted progress of ``data`` in tenth-word units.
 
-    Known ``1/1/0`` rows count as ``1`` (4 units), ``1/1/1`` rows (hard cards
-    with two consecutive correct answers waiting on their third confirmation)
-    count as ``0.75`` (3 units), ``1/0/0`` and ``1/0/1`` rows count as
-    ``0.5`` (2 units), other checked rows (``0/0/1``) count as ``0.25`` (1
-    unit), and unverified ``0/0/0`` rows count as ``0``. The maximum is
+    Known ``1/1/0`` rows count as ``1`` (10 units), ``1/0/0`` and ``1/1/1``
+    rows (one confirmation left to Known) count as ``0.5`` (5 units), ``1/0/1``
+    rows (hard cards with one consecutive correct answer) count as ``0.3``
+    (3 units), other checked rows (``0/0/1``) count as ``0.1`` (1 unit), and
+    unverified ``0/0/0`` rows count as ``0``. The maximum is
     ``len(data) * PROGRESS_UNITS_PER_WORD``.
 
     Args:
         data: Set rows with the statistics columns.
 
     Returns:
-        ``known * 4 + confirmed_two * 3 + almost_known * 2 + checked * 1``.
+        ``known * 10 + one_step_left * 5 + relearning_one * 3 + checked * 1``.
     """
     good_answer = data[StatsColumns.GOOD_ANSWER.value] == True
     in_a_row = data[StatsColumns.GOOD_ANSWERS_IN_A_ROW.value] == True
     word_to_learn = data[StatsColumns.WORD_TO_LEARN.value] == True
 
     known_mask = good_answer & in_a_row & ~word_to_learn
-    confirmed_two_mask = good_answer & in_a_row & word_to_learn
-    almost_known_mask = good_answer & ~in_a_row
+    one_step_left_mask = (good_answer & ~in_a_row & ~word_to_learn) | (
+        good_answer & in_a_row & word_to_learn
+    )
+    relearning_one_mask = good_answer & ~in_a_row & word_to_learn
     unverified_mask = ~good_answer & ~in_a_row & ~word_to_learn
 
     known = int(known_mask.sum())
-    confirmed_two = int(confirmed_two_mask.sum())
-    almost_known = int(almost_known_mask.sum())
-    checked = len(data) - known - confirmed_two - almost_known - int(unverified_mask.sum())
-    return known * 4 + confirmed_two * 3 + almost_known * 2 + checked
+    one_step_left = int(one_step_left_mask.sum())
+    relearning_one = int(relearning_one_mask.sum())
+    checked = len(data) - known - one_step_left - relearning_one - int(unverified_mask.sum())
+    return known * 10 + one_step_left * 5 + relearning_one * 3 + checked
 
 
 def get_set_learn_progress(file_name: str) -> tuple[int, int]:
     """Return weighted learn progress without starting a learn session.
 
     Uses the same weights as the learn-menu bar (see
-    ``count_progress_units``), in quarter-word units over
+    ``count_progress_units``), in tenth-word units over
     ``total * PROGRESS_UNITS_PER_WORD``.
 
     Missing files or unreadable tables return ``(0, 0)``.
@@ -434,7 +436,7 @@ def get_set_learn_progress(file_name: str) -> tuple[int, int]:
         file_name: Set basename or path resolved by ``FilePathManager``.
 
     Returns:
-        ``(units, max_units)`` in quarter-word weights.
+        ``(units, max_units)`` in tenth-word weights.
     """
     try:
         data = load_set(file_name)
@@ -960,7 +962,7 @@ class AppData:
         return len(self.words)
 
     def progress_points(self) -> int:
-        """Return weighted progress in quarter-word units (see ``count_progress_units``)."""
+        """Return weighted progress in tenth-word units (see ``count_progress_units``)."""
         return count_progress_units(self.words)
 
     def max_progress_points(self) -> int:

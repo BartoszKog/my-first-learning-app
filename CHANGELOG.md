@@ -12,6 +12,7 @@ body and fails if it is missing.
 ## [Unreleased]
 
 ### Added
+- Learn sessions show a blue line, "A correct answer will mark this card as Known.", above the progress bar before Check when one more correct answer would mark the card Known (`1/0/0`, or `1/1/1` after a mistake). Desktop sessions also show a shortcut bar at the bottom (Ctrl+Enter follows Check / Next, Ctrl+B back, Ctrl+S speak on definitions after Check). Phones and tablets hide that bar and do not register those session shortcuts
 - Local SQLite store (`learning.sqlite`) for sets, cards, per-set overrides, and a visit log opened from the learn screen; graded Checks update that card and the open visit
 - One-time startup copy of existing `files.csv` sets into the database, without importing the same file again or bringing a deleted set back
 - Optional example sentence on definition cards. One `{}` is one gap and can hold a word or a phrase (`{on purpose}`); another pair is for sentence words between the answers (`I {keep} him {in line}.`). A sentence can hold up to four gaps, and `/` inside a gap is another accepted form

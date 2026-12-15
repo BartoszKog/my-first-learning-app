@@ -8,7 +8,12 @@ from learning_app.data.set_settings import effective_set_settings
 from learning_app.ui.components.base_word_field import BaseWordField
 from learning_app.ui.components.controls import ProgressBar, WordField
 from learning_app.ui.layout_host import control_is_on_page
-from learning_app.ui.layout_metrics import LayoutMetrics, LayoutMetricsStore, learn_words_field_width
+from learning_app.ui.layout_metrics import (
+    LayoutMetrics,
+    LayoutMetricsStore,
+    is_mobile_platform,
+    learn_words_field_width,
+)
 from learning_app.ui.screens.word_list_menu import WordListMenu
 
 
@@ -41,7 +46,7 @@ class WordFields(BaseWordField):
         self.checkButton = ft.Button(
             content="Start",
             on_click=self.on_check_click,
-            tooltip="Ctrl+Enter",
+            tooltip=None if is_mobile_platform(page) else "Ctrl+Enter",
         )
         self.pb = ProgressBar(width=field_width)
 
@@ -62,6 +67,7 @@ class WordFields(BaseWordField):
 
         self.menu_control = WordListMenu(file_name, on_back=self.back, width=width)
         self.controls = [self.menu_control] if not session else []
+        self._apply_session_chrome_widths(field_width, width)
 
     def apply_layout(self, metrics: LayoutMetrics | None = None):
         if metrics is None:
@@ -72,6 +78,7 @@ class WordFields(BaseWordField):
             word_field.width = field_width
             word_field.feedback.width = field_width
         self.pb.width = field_width
+        self._apply_session_chrome_widths(field_width, metrics.form_width)
         if self.menu_control in self.controls:
             self.menu_control.apply_layout(metrics)
         elif control_is_on_page(self):
@@ -152,6 +159,7 @@ class WordFields(BaseWordField):
                 self.dict_word_fields[nan_colname].disable()
         else:
             self.menu()
+        self._refresh_session_chrome()
         self.update()
 
     def focus_first_empty_input(self):

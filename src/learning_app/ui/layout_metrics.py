@@ -179,8 +179,9 @@ class LayoutMetricsStore:
 
 
 def _resolve_platform(page: ft.Page | None = None) -> ft.PagePlatform | None:
-    if page is not None and page.platform is not None:
-        return page.platform
+    platform = getattr(page, "platform", None) if page is not None else None
+    if platform is not None:
+        return platform
     return LayoutMetricsStore.get().platform
 
 
@@ -208,6 +209,23 @@ def is_android_platform(page: ft.Page | None = None) -> bool:
         ``True`` when the resolved platform is Android.
     """
     return _resolve_platform(page) == ft.PagePlatform.ANDROID
+
+
+def is_mobile_platform(page: ft.Page | None = None) -> bool:
+    """Return whether the explicit or cached platform is a phone or tablet.
+
+    Args:
+        page: Optional page whose platform takes precedence over cached
+            metrics.
+
+    Returns:
+        ``True`` for Android and iOS. Desktop, Linux, and Android TV are not
+        mobile. An unknown platform is treated as not mobile.
+    """
+    platform = _resolve_platform(page)
+    if platform is None:
+        return False
+    return bool(platform.is_mobile())
 
 
 def learn_words_field_width(form_width: float, page: ft.Page | None = None) -> float:

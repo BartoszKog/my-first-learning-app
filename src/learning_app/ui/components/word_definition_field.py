@@ -37,12 +37,11 @@ class WordDefinitionField(BaseWordField):
     Shows the definition prompt and a single answer field, with progress and
     the optional ``WordListMenu`` when ``session`` is ``False``. A card's
     example sentence follows the set's ``example_mode``: hidden, shown after
-    Check, or shown with blank gaps before Check. Try again restores those
-    blank gaps for ``"hint"`` and ``"after_check"``. Typing the gap texts in
-    order counts as a correct answer while those blanks are on screen: before
-    Check in ``"hint"``, and on the retype in ``"after_check"`` when retype
-    until correct is on. The first Check in ``"after_check"`` still requires
-    the word, because the gaps stay hidden until then.
+    Check, or shown with blank gaps before Check. Typing the gap texts in
+    order counts as a correct answer only while those blanks are on screen
+    (``"hint"`` mode). In ``"after_check"``, a card returning after a wrong
+    answer behaves just like on its first appearance: the example stays hidden
+    until Check.
     """
 
     def __init__(self, file_name, page=None, width=300, session=False):
@@ -149,11 +148,6 @@ class WordDefinitionField(BaseWordField):
         self._set_speak_unlocked(False)
         self.update()
 
-    def prepare_retry(self):
-        self.word.reset()
-        self._set_speak_unlocked(False)
-        self._show_example(filled=False, blanks=True)
-
     def _load_example(self):
         row = self.words.get_current_row()
         value = row[EXAMPLE_SENTENCE_COLUMN] if EXAMPLE_SENTENCE_COLUMN in row.index else None
@@ -161,10 +155,8 @@ class WordDefinitionField(BaseWordField):
         self._example = "" if example_sentence_error(text) else text
         self._example_mode = effective_set_settings(self.file_name).example_mode
 
-    def _show_example(self, filled: bool, *, blanks: bool = False):
-        show_blanks = not filled and (
-            self._example_mode == "hint" or (blanks and self._example_mode == "after_check")
-        )
+    def _show_example(self, filled: bool):
+        show_blanks = not filled and self._example_mode == "hint"
         show_filled = filled and self._example_mode in {"hint", "after_check"}
         shown = self._example != "" and (show_blanks or show_filled)
         self._blank_gaps_shown = shown and show_blanks

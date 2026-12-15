@@ -63,7 +63,8 @@ class EffectiveSetSettings:
         speakers_word: Speaker button on a definition card's word.
         speakers_definition: Speaker button on a definition card's definition.
         speakers_example: Speaker button on a definition card's example.
-        retry_until_correct: Require a correct retype before the queue advances.
+        retry_until_correct: Re-queue missed cards later in the session until
+            typed correctly.
         queue_size: Maximum items drawn into the next practice round.
         example_mode: ``"off"``, ``"after_check"``, or ``"hint"`` for a
             definition card's example sentence.

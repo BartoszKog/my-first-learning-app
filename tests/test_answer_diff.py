@@ -3,7 +3,7 @@
 ``diff_answer`` splits the typed text into ``same`` and ``wrong`` runs and
 inserts ``missing`` runs from the closest stored alternative. After a wrong,
 non-blank Check, ``WordField.feedback`` shows those runs under the field.
-Blank and correct answers show nothing, and Try again or Next hides it.
+Blank and correct answers show nothing, and Next hides it.
 """
 
 from types import SimpleNamespace
@@ -174,7 +174,7 @@ def test_definition_feedback_sits_between_field_and_buttons(
     assert controls.index(screen.check_row) == controls.index(screen.word.feedback) + 1
 
 
-def test_definition_wrong_check_then_try_again(
+def test_definition_wrong_check_then_next(
     isolated_csv_dir, restore_flags, silent_flet_updates
 ):
     LearnPreferences.retry_until_correct = True
@@ -183,7 +183,7 @@ def test_definition_wrong_check_then_try_again(
 
     screen.word.value = "recieve"
     screen.on_check_click(SimpleNamespace())
-    assert screen._get_check_button_text() == "Try again"
+    assert screen._get_check_button_text() == "Next"
     assert screen.word.value == "receive"
     assert screen.word.feedback.visible is True
     assert "Your answer: " in _feedback_text(screen.word)
@@ -200,7 +200,7 @@ def test_definition_blank_and_correct_checks_show_nothing(
     screen = _start_definition_session("receive")
     screen.word.value = ""
     screen.on_check_click(SimpleNamespace())
-    assert screen._get_check_button_text() == "Try again"
+    assert screen._get_check_button_text() == "Next"
     assert screen.word.feedback.visible is False
 
     screen.on_check_click(SimpleNamespace())
@@ -248,7 +248,7 @@ def test_word_formation_feedback_only_on_wrong_typed_fields(
     screen.advWord.value = "   "
     screen.on_check_click(SimpleNamespace())
 
-    assert screen._get_check_button_text() == "Try again"
+    assert screen._get_check_button_text() == "Next"
     assert screen.verbWord.feedback.visible is False
     assert screen.nounPersonWord.feedback.visible is True
     assert screen.nounThingWord.feedback.visible is False

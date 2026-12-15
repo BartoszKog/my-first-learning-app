@@ -1,12 +1,24 @@
 import flet as ft
 
 from learning_app.data.constants import MAX_ROWS
+from learning_app.ui.app_theme import AppTheme
 from learning_app.ui.layout_metrics import LayoutMetrics
 from learning_app.ui.routable_screen import RoutableScreenMixin
 
 
 class InfoControl(RoutableScreenMixin, ft.Container):
-    MD_TEXT = f"""
+    GRAPH_LIGHT_ASSET = "graph_light.png"
+    GRAPH_DARK_ASSET = "graph_dark.png"
+
+    @classmethod
+    def graph_asset_for_theme(cls) -> str:
+        """Return the transparent algorithm graph matching the active theme."""
+        return cls.GRAPH_DARK_ASSET if AppTheme.is_dark_mode() else cls.GRAPH_LIGHT_ASSET
+
+    @classmethod
+    def build_markdown_text(cls) -> str:
+        graph_asset = cls.graph_asset_for_theme()
+        return f"""
 # About the App
 
 This app is designed for effective learning of words and definitions. It allows you to import your own study sets, track your progress, and export data.
@@ -15,32 +27,36 @@ This app is designed for effective learning of words and definitions. It allows 
 
 The app utilizes a learning algorithm visualized in the following graph:
 
-![Learning Algorithm](graph.png)
+![Learning Algorithm]({graph_asset})
 
 ## Word Learning Queue
 
 Words are queued for learning according to the following states:
 
-- **Unknown**: Words that have been verified as unknown.
-- **Unverified**: Words that have not yet been verified and are not marked as requiring learning.
-- **Unconfirmed that known**: Words that have been marked as correctly answered but have not yet been confirmed as known.
-- **Known**: Words that have been correctly answered twice in a row. Once marked as known, they are no longer added to the learning queue.
+- **Unverified** (`0/0/0`): Words that have not yet been verified.
+- **Unknown** (`0/0/1`): Words answered incorrectly recently; prioritized on the very next round.
+- **Unconfirmed** (`1/0/0`): Clean words answered correctly once (1 of 2); confirmed after about 2 rounds.
+- **Relearning** (`1/0/1`, `1/1/1`): Words with a prior mistake that need 3 consecutive correct answers to become Known.
+- **Known** (`1/1/0`): Confirmed words (2 correct in a row without mistakes, or 3 in a row after a mistake). Once Known, they leave the learning queue.
 
-The process of queuing words for learning is as follows:
-1. First, words in the **Unknown** state (0/0/1) are selected.
-2. If there are not enough words in the **Unknown** state, words in the **Unverified** state (0/0/0) are added.
-3. If there are still not enough words, words in the **Unconfirmed that known** state (1/0/0, 1/0/1, 1/1/1) are added.
+The process of queuing words for each round (up to `queue_size` cards) keeps the active in-progress pool capped at `3 × queue_size`:
+1. **Due active cards** enter first based on difficulty cooldowns: **Unknown** (`0/0/1`) immediately, **Relearning 1/3** (`1/0/1`) after about 1 round, and **Unconfirmed** (`1/0/0`) or **Relearning 2/3** (`1/1/1`) after about 2 rounds.
+2. **Unverified** (`0/0/0`) cards fill remaining slots while the active pool is below `3 × queue_size`.
+3. If more cards are still needed, remaining active cards are added oldest-first.
+
+When **Retype until correct** is enabled, a wrong answer advances with **Next** and the missed card returns later in the same session until typed correctly. On word-formation cards, already-correct fields stay filled and locked when the card returns. The session progress bar moves by the share of fields newly answered correctly on that check (one of four fields is 0.25) and still totals 1 when every field is correct.
 
 ### Explanation of State Codes (0/0/0)
 
 The state codes (e.g., 0/0/0) represent the following attributes of a word:
 - The first digit indicates whether the word was answered correctly in the last attempt (0 for no, 1 for yes).
-- The second digit indicates whether the word has been answered correctly in a row (0 for no, 1 for yes).
-- The third digit indicates whether the word is marked as requiring learning (0 for no, 1 for yes).
+- The second digit indicates whether the word has at least two consecutive correct answers (0 for no, 1 for yes).
+- The third digit indicates whether the word is on the 3-streak learning path after a mistake (0 for no, 1 for yes).
 
 For example:
-- **0/0/1**: The word was not answered correctly in the last attempt, has not been answered correctly in a row, and is marked as requiring learning.
-- **1/0/0**: The word was answered correctly in the last attempt, has not been answered correctly in a row, and is not marked as requiring learning.
+- **0/0/1**: Answered incorrectly recently and prioritized for the next round.
+- **1/0/0**: Answered correctly once with no mistakes (1 of 2 toward Known).
+- **1/0/1** / **1/1/1**: Relearning after a mistake (1 of 3 and 2 of 3 toward Known).
 
 ### Progress Columns
 
@@ -111,7 +127,7 @@ If you are interested in the source code of this application, please visit our r
 
         # Create markdown component
         markdown = ft.Markdown(
-            self.MD_TEXT,
+            self.build_markdown_text(),
             on_tap_link=lambda e: e.page.launch_url(e.data),
             extension_set=ft.MarkdownExtensionSet.GITHUB_FLAVORED,
         )

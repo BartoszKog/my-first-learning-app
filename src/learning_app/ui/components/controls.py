@@ -1,3 +1,5 @@
+from fractions import Fraction
+
 import flet as ft
 
 from learning_app.data.answer_diff import CLOSE_MATCH_RATIO, diff_answer
@@ -198,7 +200,7 @@ class ProgressBar(ft.Column):
             self.text = ft.Text(f"{word}: {self.current_qty / div_qty:.2f}/{self.max_qty / div_qty:.0f}")
 
         self.pb = ft.ProgressBar(
-            value=self.current_qty / self.max_qty,
+            value=float(self.current_qty) / float(self.max_qty),
             width=width,
             color=ft.Colors.ORANGE_ACCENT,
             bgcolor=ft.Colors.BLACK,
@@ -207,7 +209,9 @@ class ProgressBar(ft.Column):
 
     def __change_text(self):
         if self.div_qty == 1:
-            self.text.value = f"{self.word}: {self.current_qty}/{self.max_qty}"
+            self.text.value = (
+                f"{self.word}: {self._format_count(self.current_qty)}/{self._format_count(self.max_qty)}"
+            )
         else:  # float display
             numerator = self.current_qty / self.div_qty
             denominator = self.max_qty / self.div_qty
@@ -215,43 +219,43 @@ class ProgressBar(ft.Column):
             formatted_denominator = f"{denominator:.0f}"
             self.text.value = f"{self.word}: {formatted_numerator}/{formatted_denominator}"
 
-    def increase(self):
-        self.current_qty += 1
-        if self.current_qty > self.max_qty:
-            raise Exception("The current quantity is greater than the maximum quantity.")
+    @staticmethod
+    def _format_count(value) -> str:
+        """Render a session count as an integer, or as a short decimal."""
+        number = float(value)
+        if number == int(number):
+            return str(int(number))
+        return f"{number:.2f}".rstrip("0").rstrip(".")
 
-        # self.text.value = f"{self.word}: {self.current_qty}/{self.max_qty}"
+    def _refresh(self) -> None:
         self.__change_text()
-        self.pb.value = self.current_qty / self.max_qty
+        self.pb.value = float(self.current_qty) / float(self.max_qty)
         self.update()
+
+    def increase(self):
+        self.increase_by_amount(1)
 
     def increase_by(self, qty: int):
-        self.current_qty += qty
+        self.increase_by_amount(qty)
+
+    def increase_by_amount(self, amount: Fraction | int) -> None:
+        """Add ``amount`` of one card. ``Fraction`` keeps partial fields exact."""
+        if amount == 0:
+            return
+        self.current_qty += amount
         if self.current_qty > self.max_qty:
             raise Exception("The current quantity is greater than the maximum quantity.")
-
-        # self.text.value = f"{self.word}: {self.current_qty}/{self.max_qty}"
-        self.__change_text()
-        self.pb.value = self.current_qty / self.max_qty
-        self.update()
+        self._refresh()
 
     def set_max_qty(self, qty: int):
         self.max_qty = qty
-        # self.text.value = f"{self.word}: {self.current_qty}/{self.max_qty}"
-        self.__change_text()
-        self.pb.value = self.current_qty / self.max_qty
-        self.update()
+        self._refresh()
 
     def reset(self):
         self.current_qty = 0
-        # self.text.value = f"{self.word}: {self.current_qty}/{self.max_qty}"
-        self.__change_text()
-        self.pb.value = self.current_qty / self.max_qty
-        self.update()
+        self._refresh()
 
     def set_certain_qty(self, qty):
         assert qty <= self.max_qty, "The quantity must be less than or equal to the maximum quantity."
         self.current_qty = qty
-        self.__change_text()
-        self.pb.value = self.current_qty / self.max_qty
-        self.update()
+        self._refresh()

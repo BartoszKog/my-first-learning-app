@@ -46,8 +46,8 @@ def test_get_set_learn_progress_counts_known_rows(isolated_csv_dir: Path):
     )
     save_set(df, "sample_words.csv")
 
-    # 1 Known + 1 queued (0.25) + 1 unverified (0) → 5/12
-    assert get_set_learn_progress("sample_words.csv") == (5, 12)
+    # 1 Known (1.0) + 1 queued 0/0/1 (0.1) + 1 unverified (0) → 11/30
+    assert get_set_learn_progress("sample_words.csv") == (11, 30)
 
 
 def test_get_set_learn_progress_learned_counts_as_half(isolated_csv_dir: Path):
@@ -67,11 +67,13 @@ def test_get_set_learn_progress_learned_counts_as_half(isolated_csv_dir: Path):
     )
     save_set(df, "learned_words.csv")
 
-    # Two Learned (0.5 each) + two unverified → 4/16
-    assert get_set_learn_progress("learned_words.csv") == (4, 16)
+    # Two 1/0/0 (0.5 each) + two unverified → 10/40
+    assert get_set_learn_progress("learned_words.csv") == (10, 40)
 
 
-def test_get_set_learn_progress_correct_after_wrong_counts_as_half(isolated_csv_dir: Path):
+def test_get_set_learn_progress_correct_after_wrong_counts_as_three_tenths(
+    isolated_csv_dir: Path,
+):
     row = _words_row(to_learn=True)
     row[StatsColumns.GOOD_ANSWER.value] = True
     row[StatsColumns.CORRECT_ANSWERS.value] = 1
@@ -81,8 +83,23 @@ def test_get_set_learn_progress_correct_after_wrong_counts_as_half(isolated_csv_
     )
     save_set(df, "relearned_words.csv")
 
-    # 1/0/1 (0.5) + 0/0/1 (0.25) → 3/8
-    assert get_set_learn_progress("relearned_words.csv") == (3, 8)
+    # 1/0/1 (0.3) + 0/0/1 (0.1) → 4/20
+    assert get_set_learn_progress("relearned_words.csv") == (4, 20)
+
+
+def test_get_set_learn_progress_two_in_a_row_hard_card_counts_as_half(
+    isolated_csv_dir: Path,
+):
+    row = _words_row(to_learn=True)
+    row[StatsColumns.GOOD_ANSWER.value] = True
+    row[StatsColumns.GOOD_ANSWERS_IN_A_ROW.value] = True
+    row[StatsColumns.WORD_TO_LEARN.value] = True
+    row[StatsColumns.CORRECT_ANSWERS.value] = 2
+    df = pd.concat([create_empty_set("words"), pd.DataFrame([row])], ignore_index=True)
+    save_set(df, "two_streak_hard_words.csv")
+
+    # 1/1/1 (0.5) → 5/10
+    assert get_set_learn_progress("two_streak_hard_words.csv") == (5, 10)
 
 
 def test_get_set_learn_progress_all_known_is_complete(isolated_csv_dir: Path):
@@ -106,7 +123,7 @@ def test_get_set_learn_progress_all_known_is_complete(isolated_csv_dir: Path):
     )
     save_set(df, "sample_definitions.csv")
 
-    assert get_set_learn_progress("sample_definitions.csv") == (4, 4)
+    assert get_set_learn_progress("sample_definitions.csv") == (10, 10)
 
 
 def test_get_set_learn_progress_empty_set(isolated_csv_dir: Path):

@@ -9,7 +9,7 @@ graded card back by its id.
 
 import os
 import random as rd
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta, timezone
 
 import pandas as pd
 
@@ -17,6 +17,9 @@ from learning_app.data.constants import (
     CARD_ID_COLUMN,
     CHECKS_COLUMN,
     EXAMPLE_SENTENCE_COLUMN,
+    LAST_CHECKED_AT_COLUMN,
+    LAST_CHECKED_STEP_COLUMN,
+    STREAK_COLUMN,
     FilesColumns,
     PartsOfSpeech,
     SetSortMode,
@@ -249,7 +252,13 @@ def stringify_content_columns(df: pd.DataFrame) -> pd.DataFrame:
     UIs then treat those cells as empty or call ``len``/``split`` on numbers.
     Statistics columns are left unchanged; missing content stays NA.
     """
-    stats = {col.value for col in StatsColumns} | {CHECKS_COLUMN, CARD_ID_COLUMN}
+    stats = {col.value for col in StatsColumns} | {
+        CHECKS_COLUMN,
+        CARD_ID_COLUMN,
+        STREAK_COLUMN,
+        LAST_CHECKED_STEP_COLUMN,
+        LAST_CHECKED_AT_COLUMN,
+    }
     for col in df.columns:
         if col in stats:
             continue
@@ -377,46 +386,48 @@ def set_default_progress(file_name: str) -> None:
     reset_card_progress(file_name)
 
 
-PROGRESS_UNITS_PER_WORD = 4
+PROGRESS_UNITS_PER_WORD = 10
 
 
 def count_progress_units(data: pd.DataFrame) -> int:
-    """Return weighted progress of ``data`` in quarter-word units.
+    """Return weighted progress of ``data`` in tenth-word units.
 
-    Known ``1/1/0`` rows count as ``1``, rows whose last answer was correct
-    but are not Known yet (``1/0/0``, ``1/0/1``, ``1/1/1``) count as ``0.5``,
-    other checked rows (``0/0/1``) count as ``0.25``, and unverified
-    ``0/0/0`` rows count as ``0``. The maximum is
+    Known ``1/1/0`` rows count as ``1`` (10 units), ``1/0/0`` and ``1/1/1``
+    rows (one confirmation left to Known) count as ``0.5`` (5 units), ``1/0/1``
+    rows (hard cards with one consecutive correct answer) count as ``0.3``
+    (3 units), other checked rows (``0/0/1``) count as ``0.1`` (1 unit), and
+    unverified ``0/0/0`` rows count as ``0``. The maximum is
     ``len(data) * PROGRESS_UNITS_PER_WORD``.
 
     Args:
         data: Set rows with the statistics columns.
 
     Returns:
-        ``known * 4 + almost_known * 2 + checked * 1``.
+        ``known * 10 + one_step_left * 5 + relearning_one * 3 + checked * 1``.
     """
     good_answer = data[StatsColumns.GOOD_ANSWER.value] == True
-    known_mask = (
-        good_answer
-        & (data[StatsColumns.GOOD_ANSWERS_IN_A_ROW.value] == True)
-        & (data[StatsColumns.WORD_TO_LEARN.value] == False)
+    in_a_row = data[StatsColumns.GOOD_ANSWERS_IN_A_ROW.value] == True
+    word_to_learn = data[StatsColumns.WORD_TO_LEARN.value] == True
+
+    known_mask = good_answer & in_a_row & ~word_to_learn
+    one_step_left_mask = (good_answer & ~in_a_row & ~word_to_learn) | (
+        good_answer & in_a_row & word_to_learn
     )
-    unverified_mask = (
-        (data[StatsColumns.GOOD_ANSWER.value] == False)
-        & (data[StatsColumns.GOOD_ANSWERS_IN_A_ROW.value] == False)
-        & (data[StatsColumns.WORD_TO_LEARN.value] == False)
-    )
+    relearning_one_mask = good_answer & ~in_a_row & word_to_learn
+    unverified_mask = ~good_answer & ~in_a_row & ~word_to_learn
+
     known = int(known_mask.sum())
-    almost_known = int((good_answer & ~known_mask).sum())
-    checked = len(data) - known - almost_known - int(unverified_mask.sum())
-    return known * 4 + almost_known * 2 + checked
+    one_step_left = int(one_step_left_mask.sum())
+    relearning_one = int(relearning_one_mask.sum())
+    checked = len(data) - known - one_step_left - relearning_one - int(unverified_mask.sum())
+    return known * 10 + one_step_left * 5 + relearning_one * 3 + checked
 
 
 def get_set_learn_progress(file_name: str) -> tuple[int, int]:
     """Return weighted learn progress without starting a learn session.
 
     Uses the same weights as the learn-menu bar (see
-    ``count_progress_units``), in quarter-word units over
+    ``count_progress_units``), in tenth-word units over
     ``total * PROGRESS_UNITS_PER_WORD``.
 
     Missing files or unreadable tables return ``(0, 0)``.
@@ -425,7 +436,7 @@ def get_set_learn_progress(file_name: str) -> tuple[int, int]:
         file_name: Set basename or path resolved by ``FilePathManager``.
 
     Returns:
-        ``(units, max_units)`` in quarter-word weights.
+        ``(units, max_units)`` in tenth-word weights.
     """
     try:
         data = load_set(file_name)
@@ -608,6 +619,7 @@ class AppData:
         """
         self.words = load_set(file_name)
         self.file_name = file_name
+        self.practice_step = self._load_practice_step()
         self.current_group_of_indexes = []
         self.place_of_group_index = 0
         self.len_of_group = 0
@@ -643,21 +655,78 @@ class AppData:
         for col in self.stats_columns:
             assert col in self.words.columns, f"The column {col} is missing."
 
+    def _load_practice_step(self) -> int:
+        from learning_app.data.repository import get_set_practice_step
+
+        return get_set_practice_step(self.file_name)
+
+    def _row_int(self, index, column: str, default: int = 0) -> int:
+        if column not in self.words.columns:
+            return default
+        value = self.words.at[index, column]
+        if value is None:
+            return default
+        try:
+            if pd.isna(value):
+                return default
+            return int(value)
+        except (TypeError, ValueError):
+            return default
+
+    def _row_mistakes(self, index) -> int:
+        checks = max(self._row_int(index, CHECKS_COLUMN, 0), 0)
+        correct = max(self._row_int(index, StatsColumns.CORRECT_ANSWERS.value, 0), 0)
+        return max(checks - correct, 0)
+
+    def row_mistakes(self, index=None) -> int:
+        """Return lifetime mistake count ``max(checks - correct_answers, 0)`` for a row."""
+        target = self.current_word_index if index is None else index
+        return self._row_mistakes(target)
+
+    def _row_streak(self, index) -> int:
+        if STREAK_COLUMN in self.words.columns:
+            value = self.words.at[index, STREAK_COLUMN]
+            if value is not None:
+                try:
+                    if not pd.isna(value):
+                        return max(int(value), 0)
+                except (TypeError, ValueError):
+                    pass
+        good = bool(self.words.at[index, StatsColumns.GOOD_ANSWER.value])
+        if not good:
+            return 0
+        in_a_row = bool(self.words.at[index, StatsColumns.GOOD_ANSWERS_IN_A_ROW.value])
+        word_to_learn = bool(self.words.at[index, StatsColumns.WORD_TO_LEARN.value])
+        if in_a_row:
+            if not word_to_learn and self._row_mistakes(index) >= 1:
+                return 3
+            return 2
+        return 1
+
+    def _ensure_scheduling_columns(self) -> None:
+        if STREAK_COLUMN not in self.words.columns:
+            self.words[STREAK_COLUMN] = 0
+        if LAST_CHECKED_STEP_COLUMN not in self.words.columns:
+            self.words[LAST_CHECKED_STEP_COLUMN] = 0
+        if LAST_CHECKED_AT_COLUMN not in self.words.columns:
+            self.words[LAST_CHECKED_AT_COLUMN] = None
+
     def draw_index_group(self, save_indexes_in_class_art: bool = False) -> int:
         """Draw row indexes for the next practice group.
 
-        The group is capped by this set's queue size. An empty catalog cell
-        uses the Settings size for this kind. Word formations
-        (``kind == "words"``) use 3–10 items, default 5. Definitions use
-        4–15 items, default 10. An already drawn group is left unchanged
-        until this method runs again.
+        The group is capped by this set's ``queue_size`` and keeps the active
+        in-progress working set bounded by ``3 * queue_size`` so new cards do
+        not bury confirmations in large sets.
 
-        Prefers ``word_to_learn`` rows, then fills from other statistics
-        combinations ordered by ``correct_answers``.
+        Active cards respect difficulty-based cooldowns (measured in graded
+        checks via ``practice_step``): failed cards (``0/0/1``) are due
+        immediately, hard single-streak cards (``1/0/1``) after ``queue_size``
+        checks, and easy single-streak (``1/0/0``) or hard double-streak
+        (``1/1/1``) cards after ``2 * queue_size`` checks.
 
         Args:
-            save_indexes_in_class_art: When ``True``, store the drawn indexes
-                on ``AppData.last_group_of_indexes``.
+            save_indexes_in_class_art: When ``True``, store the drawn unique
+                indexes on ``AppData.last_group_of_indexes``.
 
         Returns:
             Number of indexes in the new group, or ``0`` when none are
@@ -666,46 +735,96 @@ class AppData:
         from learning_app.data.set_settings import effective_set_settings
 
         limit = effective_set_settings(self.file_name).queue_size
+        working_cap = 3 * limit
+        current_step = self.practice_step
 
-        indexes_to_draw = self.words[(self.words[StatsColumns.GOOD_ANSWER.value] == False) &
-                                     (self.words[StatsColumns.GOOD_ANSWERS_IN_A_ROW.value] == False) &
-                                     (self.words[StatsColumns.WORD_TO_LEARN.value] == True)].index
+        unverified: list[tuple[int, int, object]] = []
+        due_active: list[tuple[int, int, int, int, int, object]] = []
+        waiting_active: list[tuple[int, int, int, int, int, object]] = []
 
-        for i in range(2):
-            if len(indexes_to_draw) >= limit:
-                break
-            elif i == 0:  # Add to indexes_to_draw indexes where:  0/0/0
-                qty_to_add = limit - len(indexes_to_draw)
-                self.words.sort_values(by=StatsColumns.CORRECT_ANSWERS.value, inplace=True)
-                indexes_to_draw = indexes_to_draw.union(self.words[
-                    (self.words[StatsColumns.GOOD_ANSWER.value] == False) &
-                    (self.words[StatsColumns.GOOD_ANSWERS_IN_A_ROW.value] == False) &
-                    (self.words[StatsColumns.WORD_TO_LEARN.value] == False)].index[:qty_to_add])
+        for pos, index in enumerate(self.words.index):
+            good = bool(self.words.at[index, StatsColumns.GOOD_ANSWER.value])
+            in_a_row = bool(self.words.at[index, StatsColumns.GOOD_ANSWERS_IN_A_ROW.value])
+            word_to_learn = bool(self.words.at[index, StatsColumns.WORD_TO_LEARN.value])
 
-            elif i == 1:  # Add to indexes_to_draw indexes where:  1/0/0 or 1/0/1 or 1/1/1
-                qty_to_add = limit - len(indexes_to_draw)
-                self.words.sort_values(by=StatsColumns.CORRECT_ANSWERS.value, inplace=True)
-                indexes_to_draw = indexes_to_draw.union(self.words[
-                    ((self.words[StatsColumns.GOOD_ANSWER.value] == True) &
-                     (self.words[StatsColumns.GOOD_ANSWERS_IN_A_ROW.value] == False)) |
-                    ((self.words[StatsColumns.GOOD_ANSWER.value] == True) &
-                     (self.words[StatsColumns.WORD_TO_LEARN.value] == True))].index[:qty_to_add])
+            if good and in_a_row and not word_to_learn:
+                continue
 
-        number_of_indexes = len(indexes_to_draw)
-        if number_of_indexes > limit:
-            number_of_indexes = limit
-        elif number_of_indexes == 0:
+            correct = max(self._row_int(index, StatsColumns.CORRECT_ANSWERS.value, 0), 0)
+
+            if not good and not in_a_row and not word_to_learn:
+                unverified.append((correct, pos, index))
+                continue
+
+            mistakes = self._row_mistakes(index)
+            streak = self._row_streak(index)
+            last_step = max(self._row_int(index, LAST_CHECKED_STEP_COLUMN, 0), 0)
+            elapsed = max(current_step - last_step, 0)
+
+            if not good and word_to_learn:
+                cooldown = 0
+                priority = 0
+            elif good and not in_a_row and word_to_learn:
+                cooldown = limit
+                priority = 1
+            elif good and in_a_row and word_to_learn:
+                cooldown = 2 * limit
+                priority = 1
+            elif good and not in_a_row and not word_to_learn:
+                cooldown = 2 * limit
+                priority = 2
+            else:
+                cooldown = 0
+                priority = 0
+
+            if elapsed >= cooldown:
+                overdue = elapsed - cooldown
+                due_active.append((priority, -mistakes, -overdue, correct, pos, index))
+            else:
+                waiting_active.append((last_step, -mistakes, streak, correct, pos, index))
+
+        selected: list[object] = []
+
+        due_active.sort()
+        for entry in due_active[:limit]:
+            selected.append(entry[-1])
+
+        if len(selected) < limit:
+            active_count = len(due_active) + len(waiting_active)
+            new_slots = min(limit - len(selected), max(0, working_cap - active_count))
+            if new_slots > 0 and unverified:
+                unverified.sort()
+                for entry in unverified[:new_slots]:
+                    selected.append(entry[-1])
+
+        if len(selected) < limit and waiting_active:
+            waiting_active.sort()
+            for entry in waiting_active[: limit - len(selected)]:
+                selected.append(entry[-1])
+
+        number_of_indexes = len(selected)
+        if number_of_indexes == 0:
             return 0
 
-        indexes = rd.sample(indexes_to_draw.tolist(), number_of_indexes)
+        indexes = rd.sample(selected, number_of_indexes)
         self.current_group_of_indexes = indexes
         self.place_of_group_index = 0
         self.len_of_group = number_of_indexes
 
         if save_indexes_in_class_art:
-            self.__class__.last_group_of_indexes = indexes
+            self.__class__.last_group_of_indexes = list(indexes)
 
         return number_of_indexes
+
+    def requeue_current_row(self, offset: int) -> None:
+        """Re-insert the current row later in the active practice group."""
+        step_offset = max(int(offset), 0)
+        insert_at = min(
+            self.place_of_group_index + step_offset,
+            len(self.current_group_of_indexes),
+        )
+        self.current_group_of_indexes.insert(insert_at, self.current_word_index)
+        self.len_of_group = len(self.current_group_of_indexes)
 
     def __get_next_index(self):
         ret = self.current_group_of_indexes[self.place_of_group_index]
@@ -724,7 +843,12 @@ class AppData:
         self.current_word_row = self.words.loc[self.current_word_index]
 
     def _hidden_columns(self) -> set[str]:
-        return set(self.stats_columns) | {CARD_ID_COLUMN}
+        return set(self.stats_columns) | {
+            CARD_ID_COLUMN,
+            STREAK_COLUMN,
+            LAST_CHECKED_STEP_COLUMN,
+            LAST_CHECKED_AT_COLUMN,
+        }
 
     def get_current_row(self) -> pd.Series:
         """Return the current content row without statistics or the card id."""
@@ -745,38 +869,45 @@ class AppData:
 
     def good_answer_at_current_row(self) -> None:
         """Record a correct answer, update statistics flags, and save the card."""
-        self.words.at[self.current_word_index, StatsColumns.CORRECT_ANSWERS.value] += 1
+        idx = self.current_word_index
+        mistakes = self._row_mistakes(idx)
+        prev_word_to_learn = bool(self.words.at[idx, StatsColumns.WORD_TO_LEARN.value])
+        required_streak = 3 if (mistakes >= 1 or prev_word_to_learn) else 2
+        new_streak = self._row_streak(idx) + 1
 
-        special_case = self.words.at[self.current_word_index, StatsColumns.GOOD_ANSWER.value] and \
-            self.words.at[self.current_word_index, StatsColumns.GOOD_ANSWERS_IN_A_ROW.value] and \
-            self.words.at[self.current_word_index, StatsColumns.WORD_TO_LEARN.value]
+        self.words.at[idx, StatsColumns.CORRECT_ANSWERS.value] += 1
+        self.words.at[idx, StatsColumns.GOOD_ANSWER.value] = True
+        self.words.at[idx, StatsColumns.GOOD_ANSWERS_IN_A_ROW.value] = new_streak >= 2
+        self.words.at[idx, StatsColumns.WORD_TO_LEARN.value] = (
+            required_streak == 3 and new_streak < required_streak
+        )
 
-        spacial_case2 = self.words.at[self.current_word_index, StatsColumns.GOOD_ANSWER.value] and \
-            (not self.words.at[self.current_word_index, StatsColumns.GOOD_ANSWERS_IN_A_ROW.value]) and \
-            self.words.at[self.current_word_index, StatsColumns.WORD_TO_LEARN.value]
-
-        previous_good_answer = self.words.at[self.current_word_index, StatsColumns.GOOD_ANSWER.value]
-        if previous_good_answer:
-            self.words.at[self.current_word_index, StatsColumns.GOOD_ANSWERS_IN_A_ROW.value] = True
-
-        self.words.at[self.current_word_index, StatsColumns.GOOD_ANSWER.value] = True
-
-        if special_case:
-            self.words.at[self.current_word_index, StatsColumns.WORD_TO_LEARN.value] = False
-        elif spacial_case2:
-            self.words.at[self.current_word_index, StatsColumns.GOOD_ANSWERS_IN_A_ROW.value] = True
-            self.words.at[self.current_word_index, StatsColumns.WORD_TO_LEARN.value] = False
-
+        self._ensure_scheduling_columns()
+        self.words.at[idx, STREAK_COLUMN] = new_streak
         self._increment_checks()
+        self._advance_practice_step()
         self._persist_current_card(correct=True)
 
     def bad_answer_at_current_row(self) -> None:
         """Record an incorrect answer, mark the row to learn, and save the card."""
-        self.words.at[self.current_word_index, StatsColumns.GOOD_ANSWER.value] = False
-        self.words.at[self.current_word_index, StatsColumns.GOOD_ANSWERS_IN_A_ROW.value] = False
-        self.words.at[self.current_word_index, StatsColumns.WORD_TO_LEARN.value] = True
+        idx = self.current_word_index
+        self.words.at[idx, StatsColumns.GOOD_ANSWER.value] = False
+        self.words.at[idx, StatsColumns.GOOD_ANSWERS_IN_A_ROW.value] = False
+        self.words.at[idx, StatsColumns.WORD_TO_LEARN.value] = True
+
+        self._ensure_scheduling_columns()
+        self.words.at[idx, STREAK_COLUMN] = 0
         self._increment_checks()
+        self._advance_practice_step()
         self._persist_current_card(correct=False)
+
+    def _advance_practice_step(self) -> None:
+        self.practice_step += 1
+        self._ensure_scheduling_columns()
+        self.words.at[self.current_word_index, LAST_CHECKED_STEP_COLUMN] = self.practice_step
+        self.words.at[self.current_word_index, LAST_CHECKED_AT_COLUMN] = (
+            datetime.now(UTC).replace(microsecond=0).isoformat()
+        )
 
     def _increment_checks(self) -> None:
         index = self.current_word_index
@@ -831,7 +962,7 @@ class AppData:
         return len(self.words)
 
     def progress_points(self) -> int:
-        """Return weighted progress in quarter-word units (see ``count_progress_units``)."""
+        """Return weighted progress in tenth-word units (see ``count_progress_units``)."""
         return count_progress_units(self.words)
 
     def max_progress_points(self) -> int:
@@ -848,6 +979,7 @@ class AppData:
     def refresh(self) -> None:
         """Reload the set from the database into ``words``."""
         self.words = load_set(self.file_name)
+        self.practice_step = self._load_practice_step()
 
     @classmethod
     def was_this_index_drawn(cls, index: int) -> bool:

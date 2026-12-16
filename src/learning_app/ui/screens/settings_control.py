@@ -10,6 +10,7 @@ from learning_app.ui.app_theme import AppTheme
 from learning_app.ui.page_functions import create_alert_dialog
 from learning_app.ui.preferences import get_shared_preferences
 from learning_app.ui.learn_preferences import EXAMPLE_MODE_OPTIONS, LearnPreferences
+from learning_app.ui.review_preferences import ReviewPreferences
 from learning_app.ui.routable_screen import RoutableScreenMixin
 from learning_app.ui.tts_preferences import DEFAULT_LANGUAGE, TTS_LANGUAGES, TtsPreferences
 
@@ -273,6 +274,8 @@ class _SettingsSnapshot:
     word_formations_queue_size: int
     definitions_queue_size: int
     example_mode: str
+    daily_new_limit: int
+    daily_review_limit: int
 
 
 def _capture_settings() -> _SettingsSnapshot:
@@ -293,11 +296,13 @@ def _capture_settings() -> _SettingsSnapshot:
         word_formations_queue_size=int(LearnPreferences.word_formations_queue_size),
         definitions_queue_size=int(LearnPreferences.definitions_queue_size),
         example_mode=LearnPreferences.example_mode,
+        daily_new_limit=int(ReviewPreferences.daily_new_limit),
+        daily_review_limit=int(ReviewPreferences.daily_review_limit),
     )
 
 
 def _default_settings() -> _SettingsSnapshot:
-    """Original Settings values from theme, TTS, and learn preferences."""
+    """Original Settings values from theme, TTS, learn, and review preferences."""
     default_color = _stored_color(AppTheme.DEFAULT_BGCOLOR)
     return _SettingsSnapshot(
         theme_mode=AppTheme.DEFAULT_THEME_MODE,
@@ -315,6 +320,8 @@ def _default_settings() -> _SettingsSnapshot:
         word_formations_queue_size=LearnPreferences.WORD_FORMATIONS_QUEUE_DEFAULT,
         definitions_queue_size=LearnPreferences.DEFINITIONS_QUEUE_DEFAULT,
         example_mode=LearnPreferences.EXAMPLE_MODE_DEFAULT,
+        daily_new_limit=ReviewPreferences.DAILY_NEW_LIMIT_DEFAULT,
+        daily_review_limit=ReviewPreferences.DAILY_REVIEW_LIMIT_DEFAULT,
     )
 
 
@@ -663,6 +670,37 @@ class SettingsControl(RoutableScreenMixin, ft.Column):
             on_change=self.on_definitions_queue_size_change,
             width=self._content_width,
         )
+        self.review_heading = ft.Text(
+            "Daily reviews",
+            size=20,
+            weight=ft.FontWeight.BOLD,
+            width=self._content_width,
+        )
+        self.review_description = ft.Text(
+            "Limits for daily spaced-repetition flashcards built from Known "
+            "words. You can always continue past the daily limit with "
+            "\"Review more\".",
+            size=14,
+            width=self._content_width,
+        )
+        self.daily_new_limit_slider = PracticeQueueSlider(
+            title="Daily new cards",
+            minimum=ReviewPreferences.DAILY_NEW_LIMIT_MIN,
+            maximum=ReviewPreferences.DAILY_NEW_LIMIT_MAX,
+            divisions=9,
+            initial_value=ReviewPreferences.daily_new_limit,
+            on_change=self.on_daily_new_limit_change,
+            width=self._content_width,
+        )
+        self.daily_review_limit_slider = PracticeQueueSlider(
+            title="Daily review limit",
+            minimum=ReviewPreferences.DAILY_REVIEW_LIMIT_MIN,
+            maximum=ReviewPreferences.DAILY_REVIEW_LIMIT_MAX,
+            divisions=19,
+            initial_value=ReviewPreferences.daily_review_limit,
+            on_change=self.on_daily_review_limit_change,
+            width=self._content_width,
+        )
         self.demo_description = ft.Text(
             "Add sample learning sets so you can try the app quickly.",
             size=14,
@@ -723,6 +761,16 @@ class SettingsControl(RoutableScreenMixin, ft.Column):
             spacing=16,
             width=self._content_width,
         )
+        self.review_section = ft.Column(
+            controls=[
+                self.review_heading,
+                self.review_description,
+                self.daily_new_limit_slider,
+                self.daily_review_limit_slider,
+            ],
+            spacing=16,
+            width=self._content_width,
+        )
         self.demo_section = ft.Column(
             controls=[
                 self.demo_heading,
@@ -736,6 +784,7 @@ class SettingsControl(RoutableScreenMixin, ft.Column):
         self.defaults_section_divider = self._section_divider()
         self.tts_section_divider = self._section_divider()
         self.learning_section_divider = self._section_divider()
+        self.review_section_divider = self._section_divider()
         self.demo_section_divider = self._section_divider()
 
         self.controls = [
@@ -747,6 +796,8 @@ class SettingsControl(RoutableScreenMixin, ft.Column):
             self.tts_section,
             self.learning_section_divider,
             self.learning_section,
+            self.review_section_divider,
+            self.review_section,
             self.demo_section_divider,
             self.demo_section,
             ft.Container(height=32),
@@ -808,6 +859,8 @@ class SettingsControl(RoutableScreenMixin, ft.Column):
             self.tts_heading,
             self.tts_description,
             self.learning_heading,
+            self.review_heading,
+            self.review_description,
             self.demo_description,
             self.retry_until_correct_description,
             self.retry_heading,
@@ -827,6 +880,7 @@ class SettingsControl(RoutableScreenMixin, ft.Column):
             self.appearance_section,
             self.tts_section,
             self.learning_section,
+            self.review_section,
             self.demo_section,
             self.theme_switch_row,
             self.tts_auto_speak_row,
@@ -841,12 +895,15 @@ class SettingsControl(RoutableScreenMixin, ft.Column):
             self.tts_language_dropdown,
             self.tts_section_divider,
             self.learning_section_divider,
+            self.review_section_divider,
             self.demo_section_divider,
         ):
             control.width = metrics.settings_width
         self.background_shade_slider.apply_layout(metrics.settings_width)
         self.word_formations_queue_slider.apply_layout(metrics.settings_width)
         self.definitions_queue_slider.apply_layout(metrics.settings_width)
+        self.daily_new_limit_slider.apply_layout(metrics.settings_width)
+        self.daily_review_limit_slider.apply_layout(metrics.settings_width)
         self.tts_speakers_formations_preview.apply_layout(metrics.settings_width)
         self.tts_speakers_definitions_preview.apply_layout(metrics.settings_width)
         self.tts_speakers_divider.apply_layout(metrics.settings_width)
@@ -949,6 +1006,20 @@ class SettingsControl(RoutableScreenMixin, ft.Column):
         if page is not None:
             page.run_task(LearnPreferences.save_definitions_queue_size, size)
 
+    def on_daily_new_limit_change(self, limit: int):
+        limit = int(limit)
+        ReviewPreferences.daily_new_limit = limit
+        page = self._get_page()
+        if page is not None:
+            page.run_task(ReviewPreferences.save_daily_new_limit, limit)
+
+    def on_daily_review_limit_change(self, limit: int):
+        limit = int(limit)
+        ReviewPreferences.daily_review_limit = limit
+        page = self._get_page()
+        if page is not None:
+            page.run_task(ReviewPreferences.save_daily_review_limit, limit)
+
     async def on_restore_defaults_click(self, e):
         """Reset Settings preferences, or say they are already at defaults.
 
@@ -1007,6 +1078,8 @@ class SettingsControl(RoutableScreenMixin, ft.Column):
         await LearnPreferences.save_definitions_queue_size(
             snapshot.definitions_queue_size
         )
+        await ReviewPreferences.save_daily_new_limit(snapshot.daily_new_limit)
+        await ReviewPreferences.save_daily_review_limit(snapshot.daily_review_limit)
         self._sync_controls_from_preferences()
         self._apply_active_theme()
 
@@ -1067,6 +1140,16 @@ class SettingsControl(RoutableScreenMixin, ft.Column):
         definitions.slider.value = LearnPreferences.definitions_queue_size
         definitions.label.value = definitions._format_label(
             LearnPreferences.definitions_queue_size
+        )
+        daily_new = self.daily_new_limit_slider
+        daily_new.slider.value = ReviewPreferences.daily_new_limit
+        daily_new.label.value = daily_new._format_label(
+            ReviewPreferences.daily_new_limit
+        )
+        daily_review = self.daily_review_limit_slider
+        daily_review.slider.value = ReviewPreferences.daily_review_limit
+        daily_review.label.value = daily_review._format_label(
+            ReviewPreferences.daily_review_limit
         )
         self._refresh_speakers_preview()
         self.update_if_mounted()

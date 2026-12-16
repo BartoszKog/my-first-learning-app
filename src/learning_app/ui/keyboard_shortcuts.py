@@ -28,6 +28,7 @@ _S_KEYS = frozenset({"S", "s"})
 _ctrl_b_actions: list[ShortcutAction] = []
 _ctrl_enter_actions: list[ShortcutAction] = []
 _ctrl_s_actions: list[ShortcutAction] = []
+_key_actions: list[ShortcutAction] = []
 _bound_page: ft.Page | None = None
 
 
@@ -72,6 +73,9 @@ def _dispatch(e: ft.KeyboardEvent) -> None:
         return
     if is_ctrl_s(e) and _ctrl_s_actions:
         _ctrl_s_actions[-1](e)
+        return
+    if _key_actions:
+        _key_actions[-1](e)
 
 
 def install_keyboard_shortcuts(page: ft.Page) -> None:
@@ -137,6 +141,22 @@ def pop_ctrl_s_action(page: ft.Page | None, action: ShortcutAction) -> None:
         _ensure_handler(page)
 
 
+def push_key_action(page: ft.Page | None, action: ShortcutAction) -> None:
+    """Register a topmost fallback keyboard handler for screen-local shortcuts."""
+    if page is None:
+        return
+    _ensure_handler(page)
+    _key_actions.append(action)
+
+
+def pop_key_action(page: ft.Page | None, action: ShortcutAction) -> None:
+    """Remove a previously pushed fallback keyboard handler."""
+    if action in _key_actions:
+        _key_actions.remove(action)
+    if page is not None:
+        _ensure_handler(page)
+
+
 def reset_ctrl_enter_actions_for_tests() -> None:
     """Clear shortcut state between unit tests."""
     global _bound_page
@@ -145,4 +165,5 @@ def reset_ctrl_enter_actions_for_tests() -> None:
     _ctrl_b_actions.clear()
     _ctrl_enter_actions.clear()
     _ctrl_s_actions.clear()
+    _key_actions.clear()
     _bound_page = None

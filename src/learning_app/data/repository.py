@@ -38,8 +38,10 @@ from learning_app.data.example_sentence import (
 from learning_app.data.file_path_manager import FilePathManager
 from learning_app.data.models import (
     Card,
+    CardReview,  # noqa: F401 - register table with SQLModel metadata
     LearningSet,
     MigratedCsvFile,
+    ReviewLog,  # noqa: F401 - register table with SQLModel metadata
     SetOpened,
     new_id,
 )
@@ -93,6 +95,7 @@ def ensure_db() -> None:
     _ensure_example_sentence_column(engine)
     _ensure_example_mode_column(engine)
     _ensure_speakers_example_column(engine)
+    _ensure_include_in_reviews_column(engine)
     _migrate_csv_files(engine)
     _ready_path = path
 
@@ -283,8 +286,12 @@ def save_card_answer(card_id: str, row: pd.Series, *, correct: bool, visit_id: s
     """Write one card's statistics and, when a visit is open, that visit's counters.
 
     ``row`` already contains the card's new ``checks``. The visit counter is
-    incremented here, once per graded Check.
+    incremented here, once per graded Check. When a card reaches ``Known``
+    (``1/1/0``) for the first time, it is enrolled into daily SRS reviews
+    starting tomorrow.
     """
+    from learning_app.data.review_service import enroll_card_if_known
+
     ensure_db()
     with _session() as session:
         card = session.get(Card, str(card_id))
@@ -292,6 +299,7 @@ def save_card_answer(card_id: str, row: pd.Series, *, correct: bool, visit_id: s
             return
         _apply_progress(card, row)
         session.add(card)
+        enroll_card_if_known(session, card)
         if not visit_id:
             return
         visit = session.get(SetOpened, visit_id)
@@ -639,6 +647,18 @@ def _ensure_example_mode_column(engine: Engine) -> None:
         if not names or FilesColumns.EXAMPLE_MODE.value in names:
             return
         connection.exec_driver_sql("ALTER TABLE learning_set ADD COLUMN example_mode TEXT")
+
+
+def _ensure_include_in_reviews_column(engine: Engine) -> None:
+    """Add ``include_in_reviews`` to an older ``learning_set`` table."""
+    with engine.begin() as connection:
+        rows = connection.exec_driver_sql("PRAGMA table_info(learning_set)").fetchall()
+        names = {row[1] for row in rows}
+        if not names or "include_in_reviews" in names:
+            return
+        connection.exec_driver_sql(
+            "ALTER TABLE learning_set ADD COLUMN include_in_reviews BOOLEAN NOT NULL DEFAULT 1"
+        )
 
 
 def _apply_progress(card: Card, row: pd.Series, previous: Card | None = None) -> None:

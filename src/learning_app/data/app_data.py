@@ -867,6 +867,23 @@ class AppData:
         hidden = self._hidden_columns()
         return [col for col in self.current_word_row.index if col not in hidden]
 
+    def is_one_correct_from_known(self, index=None) -> bool:
+        """Return whether one more correct answer would mark this card Known.
+
+        Uses the same streak rule as ``good_answer_at_current_row``. A card
+        with no mistakes and not on the learning path needs streak 2
+        (``1/0/0``). A card with a mistake or ``word_to_learn`` needs streak 3
+        (``1/1/1``). ``1/0/1`` still needs two correct answers.
+
+        Args:
+            index: Row to inspect. Defaults to the current practice row.
+        """
+        target = self.current_word_index if index is None else index
+        mistakes = self._row_mistakes(target)
+        word_to_learn = bool(self.words.at[target, StatsColumns.WORD_TO_LEARN.value])
+        required_streak = 3 if (mistakes >= 1 or word_to_learn) else 2
+        return self._row_streak(target) + 1 == required_streak
+
     def good_answer_at_current_row(self) -> None:
         """Record a correct answer, update statistics flags, and save the card."""
         idx = self.current_word_index

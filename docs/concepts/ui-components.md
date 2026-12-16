@@ -94,6 +94,15 @@ Repeating the same cached file skips the load wait so the speaker can replay
 immediately. During a definitions session, **Ctrl+S** triggers the same
 pronunciation as the speaker button (only while the word is revealed).
 
+When the card is one correct answer from Known (`1/0/0`, or `1/1/1` on the
+3-streak path), the session shows a blue line above the progress bar before
+Check: "A correct answer will mark this card as Known." The line hides after
+Check, including while the button says Next. On a desktop session a shortcut
+bar sits at the bottom of the view: **Ctrl+Enter** follows Check / Next,
+**Ctrl+B** is Back, and **Ctrl+S** appears for definitions only after the word
+is revealed. Phones and tablets (Android, iOS) omit that bar and do not
+register those session shortcuts.
+
 `WordListMenu` in `ui/screens/word_list_menu.py` sits beside these controls for
 the learn menu list; it is a screen helper, not under `components/`. Its
 settings button opens `/set/settings` for this set. Filter chips (`All`,
@@ -108,7 +117,8 @@ its example with the gaps filled when the card has one. The example speaker
 follows `speakers_example` and reads that filled sentence.
 
 **Ctrl+Enter** activates the primary action on these screens: **Start** on the
-word list, and **Check** / **Next** during a learn session.
+word list, and **Check** / **Next** during a learn session on a non-mobile
+device.
 After the shortcut (and when a session starts), focus moves to the first empty
 editable answer field so typing can continue without a mouse click. Learn
 screens push that action through `ui/keyboard_shortcuts.py` while mounted.

@@ -36,7 +36,7 @@ sync via `BodyRegistry` when both are on-page. Home registers the container
 with `BodyRegistry`; Import/Export does the same for export mode.
 
 On Home, `ContentTile` also draws a bottom progress strip from
-`get_set_learn_progress()` — the same Known / Learned quarter-weights as the
+`get_set_learn_progress()` — the same weighted tenth-word progress as the
 learn-menu bar. Export tiles omit the strip. Returning to Home refreshes the
 shared `TilesContainer` so those bars stay current after a learn session.
 
@@ -67,11 +67,15 @@ supply the visible fields; `BaseWordField` owns starting/stopping the session,
 calling `good_answer_at_current_row` / `bad_answer_at_current_row` on the
 **first** Check of a card, and resetting progress when all words are learned.
 
-When the set's effective **Retype until correct** is on, a wrong Check stays
-on the same card (`Try again`) until the answer is typed correctly. A `NULL`
-override uses `LearnPreferences`. Extra attempts do not call the answer
-helpers. On word-formation retries, `WordFields.prepare_retry` keeps green
-fields filled and only resets missed forms.
+When the set's effective **Retype until correct** is on, Check still turns into
+**Next** after a wrong answer and re-inserts the missed card later in the same
+session via `AppData.requeue_current_row()` until it is typed correctly. A
+`NULL` override uses `LearnPreferences`. Extra attempts do not call the answer
+helpers. On word-formation cards, `WordFields` saves the prompt and already-
+green fields per session so returning cards keep correct fields filled and
+locked while only resetting missed forms, and `session_progress_delta()` adds
+the share of newly correct fields (`1 / answerable`) to the session
+`ProgressBar` without double-counting locked fields.
 
 A wrong Check replaces the typed text with the stored answer. When the field
 was not blank, `WordField.feedback` (a `Text` each screen places right under
@@ -79,8 +83,7 @@ its field) shows `Your answer:` with the typed letters. Wrong letters are red
 and struck through, and missing letters are inserted in green and
 underlined. The diff comes from `answer_diff.diff_answer` against the closest
 slash alternative. Text too different from the answer is shown without marks.
-`reset`, `disable`, and a correct answer hide it, so Try again and Next start
-clean.
+`reset`, `disable`, and a correct answer hide it, so Next starts clean.
 
 `WordDefinitionField` adds a speaker button to the right of Check. It stays
 disabled until Check reveals the word, then `AppSession.speak` plays the
@@ -90,6 +93,15 @@ Check uses the set's effective flag and does not show error snackbars.
 Repeating the same cached file skips the load wait so the speaker can replay
 immediately. During a definitions session, **Ctrl+S** triggers the same
 pronunciation as the speaker button (only while the word is revealed).
+
+When the card is one correct answer from Known (`1/0/0`, or `1/1/1` on the
+3-streak path), the session shows a blue line above the progress bar before
+Check: "A correct answer will mark this card as Known." The line hides after
+Check, including while the button says Next. On a desktop session a shortcut
+bar sits at the bottom of the view: **Ctrl+Enter** follows Check / Next,
+**Ctrl+B** is Back, and **Ctrl+S** appears for definitions only after the word
+is revealed. Phones and tablets (Android, iOS) omit that bar and do not
+register those session shortcuts.
 
 `WordListMenu` in `ui/screens/word_list_menu.py` sits beside these controls for
 the learn menu list; it is a screen helper, not under `components/`. Its
@@ -105,7 +117,8 @@ its example with the gaps filled when the card has one. The example speaker
 follows `speakers_example` and reads that filled sentence.
 
 **Ctrl+Enter** activates the primary action on these screens: **Start** on the
-word list, and **Check** / **Try again** / **Next** during a learn session.
+word list, and **Check** / **Next** during a learn session on a non-mobile
+device.
 After the shortcut (and when a session starts), focus moves to the first empty
 editable answer field so typing can continue without a mouse click. Learn
 screens push that action through `ui/keyboard_shortcuts.py` while mounted.

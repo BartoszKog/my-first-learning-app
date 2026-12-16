@@ -1,12 +1,19 @@
 import random as rd
+from fractions import Fraction
 from typing import Dict
 
 import flet as ft
 
+from learning_app.data.set_settings import effective_set_settings
 from learning_app.ui.components.base_word_field import BaseWordField
 from learning_app.ui.components.controls import ProgressBar, WordField
 from learning_app.ui.layout_host import control_is_on_page
-from learning_app.ui.layout_metrics import LayoutMetrics, LayoutMetricsStore, learn_words_field_width
+from learning_app.ui.layout_metrics import (
+    LayoutMetrics,
+    LayoutMetricsStore,
+    is_mobile_platform,
+    learn_words_field_width,
+)
 from learning_app.ui.screens.word_list_menu import WordListMenu
 
 
@@ -26,6 +33,9 @@ class WordFields(BaseWordField):
         field_width = learn_words_field_width(width, page)
 
         self.dict_word_fields: Dict[str, WordField] = {}
+        self._saved_retry_state: dict[object, tuple[str, set[str]]] = {}
+        self._check_newly_correct = 0
+        self._check_answerable = 0
 
         self.Word = ft.Text("Word", theme_style=ft.TextThemeStyle.TITLE_LARGE)
         self.verbWord = WordField(label="Verb", width=field_width)
@@ -36,7 +46,7 @@ class WordFields(BaseWordField):
         self.checkButton = ft.Button(
             content="Start",
             on_click=self.on_check_click,
-            tooltip="Ctrl+Enter",
+            tooltip=None if is_mobile_platform(page) else "Ctrl+Enter",
         )
         self.pb = ProgressBar(width=field_width)
 
@@ -57,6 +67,7 @@ class WordFields(BaseWordField):
 
         self.menu_control = WordListMenu(file_name, on_back=self.back, width=width)
         self.controls = [self.menu_control] if not session else []
+        self._apply_session_chrome_widths(field_width, width)
 
     def apply_layout(self, metrics: LayoutMetrics | None = None):
         if metrics is None:
@@ -67,6 +78,7 @@ class WordFields(BaseWordField):
             word_field.width = field_width
             word_field.feedback.width = field_width
         self.pb.width = field_width
+        self._apply_session_chrome_widths(field_width, metrics.form_width)
         if self.menu_control in self.controls:
             self.menu_control.apply_layout(metrics)
         elif control_is_on_page(self):
@@ -74,45 +86,81 @@ class WordFields(BaseWordField):
 
     def compare_all_words(self):
         all_correct = True
+        newly_correct = 0
+        answerable = 0
         row_without_nan = self.words.get_current_row()
         for column_name in row_without_nan.index:
             word_field = self.dict_word_fields[column_name]
+            answerable += 1
             if word_field.is_indicated_correct():
                 continue
             word_class = self.words.get_current_row()[column_name]
             if word_field.contain_word(word_class):
                 word_field.indicate_good_answer(word_class)
+                newly_correct += 1
             else:
                 word_field.indicate_bad_answer(word_class)
                 all_correct = False
+        self._check_newly_correct = newly_correct
+        self._check_answerable = answerable
         return all_correct
+
+    def session_progress_delta(self, all_correct: bool) -> Fraction:
+        """Credit each newly correct field as ``1 / answerable`` while retry is on.
+
+        Locked fields from an earlier attempt stay in the denominator and out
+        of the numerator, so the attempts on one card still add up to ``1``.
+        """
+        if not effective_set_settings(self.file_name).retry_until_correct:
+            return Fraction(1)
+        if self._check_answerable <= 0:
+            return Fraction(1 if all_correct else 0)
+        return Fraction(self._check_newly_correct, self._check_answerable)
+
+    def on_session_start(self):
+        self._saved_retry_state = {}
+
+    def on_card_retry_scheduled(self, index):
+        correct_cols = {
+            colname
+            for colname in self.words.colnames_in_WordFields()
+            if self.dict_word_fields[colname].is_indicated_correct()
+        }
+        self._saved_retry_state[index] = (self.Word.value, correct_cols)
+
+    def on_card_completed(self, index):
+        self._saved_retry_state.pop(index, None)
 
     def set_next_word(self):
         if self.words.it_is_not_last_index_of_group():
             self.words.draw_new_row()
-            word_label = rd.choice(self.words.get_current_words_list())
-            if not isinstance(word_label, str):
-                word_label = str(word_label)
-            if "/" in word_label:
-                self.Word.value = rd.choice(word_label.split("/"))
+            idx = self.words.current_word_index
+            saved = self._saved_retry_state.get(idx)
+            if saved is not None:
+                prompt, correct_cols = saved
+                self.Word.value = prompt
+                row = self.words.get_current_row()
+                for colname in self.words.colnames_in_WordFields():
+                    word_field = self.dict_word_fields[colname]
+                    word_field.reset()
+                    if colname in correct_cols and colname in row.index:
+                        word_field.indicate_good_answer(row[colname])
             else:
-                self.Word.value = word_label
-            for colname in self.words.colnames_in_WordFields():
-                self.dict_word_fields[colname].reset()
+                word_label = rd.choice(self.words.get_current_words_list())
+                if not isinstance(word_label, str):
+                    word_label = str(word_label)
+                if "/" in word_label:
+                    self.Word.value = rd.choice(word_label.split("/"))
+                else:
+                    self.Word.value = word_label
+                for colname in self.words.colnames_in_WordFields():
+                    self.dict_word_fields[colname].reset()
             for nan_colname in self.words.colnames_with_nan():
                 self.dict_word_fields[nan_colname].disable()
         else:
             self.menu()
+        self._refresh_session_chrome()
         self.update()
-
-    def prepare_retry(self):
-        for colname in self.words.colnames_in_WordFields():
-            word_field = self.dict_word_fields[colname]
-            if word_field.is_indicated_correct():
-                continue
-            word_field.reset()
-        for nan_colname in self.words.colnames_with_nan():
-            self.dict_word_fields[nan_colname].disable()
 
     def focus_first_empty_input(self):
         for colname in self.words.colnames_in_WordFields():

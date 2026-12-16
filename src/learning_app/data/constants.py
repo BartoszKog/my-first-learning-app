@@ -48,6 +48,15 @@ EXAMPLE_SENTENCE_COLUMN = "example_sentence"
 CARD_ID_COLUMN = "card_id"
 """DataFrame column that carries ``Card.id``. It is not part of a set CSV."""
 
+STREAK_COLUMN = "streak"
+"""Consecutive correct answers on a card. Reset to 0 on a wrong Check."""
+
+LAST_CHECKED_STEP_COLUMN = "last_checked_step"
+"""Set ``practice_step`` at which this card was last graded (0 when never checked)."""
+
+LAST_CHECKED_AT_COLUMN = "last_checked_at"
+"""UTC ISO timestamp of the last graded Check, or None when never checked."""
+
 
 class FilesColumns(Enum):
     """Columns of the set catalog ``files.csv``."""

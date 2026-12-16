@@ -26,6 +26,9 @@ from learning_app.data.constants import (
     CARD_ID_COLUMN,
     CHECKS_COLUMN,
     EXAMPLE_SENTENCE_COLUMN,
+    LAST_CHECKED_AT_COLUMN,
+    LAST_CHECKED_STEP_COLUMN,
+    STREAK_COLUMN,
     FilesColumns,
     PartsOfSpeech,
     StatsColumns,
@@ -96,6 +99,8 @@ def ensure_db() -> None:
     _ensure_example_mode_column(engine)
     _ensure_speakers_example_column(engine)
     _ensure_include_in_reviews_column(engine)
+    _ensure_learning_set_practice_step_column(engine)
+    _ensure_card_scheduling_columns(engine)
     _migrate_csv_files(engine)
     _ready_path = path
 
@@ -230,12 +235,14 @@ def delete_set(file_name: str) -> None:
 
 
 def reset_card_progress(file_name: str) -> None:
-    """Zero card statistics, including ``checks``. Visit rows stay."""
+    """Zero card statistics, scheduling counters, and set ``practice_step``. Visit rows stay."""
     ensure_db()
     with _session() as session:
         learning_set = _set_by_name(session, _basename(file_name))
         if learning_set is None:
             return
+        learning_set.practice_step = 0
+        session.add(learning_set)
         cards = session.exec(select(Card).where(Card.set_id == learning_set.id)).all()
         for card in cards:
             card.correct_answers = 0
@@ -243,6 +250,9 @@ def reset_card_progress(file_name: str) -> None:
             card.good_answers_in_a_row = False
             card.word_to_learn = False
             card.checks = 0
+            card.streak = 0
+            card.last_checked_step = 0
+            card.last_checked_at = None
             session.add(card)
 
 
@@ -283,12 +293,13 @@ def retain_open_visits(basenames: set[str]) -> None:
 
 
 def save_card_answer(card_id: str, row: pd.Series, *, correct: bool, visit_id: str | None) -> None:
-    """Write one card's statistics and, when a visit is open, that visit's counters.
+    """Write one card's statistics, advance ``practice_step``, and update the open visit.
 
-    ``row`` already contains the card's new ``checks``. The visit counter is
-    incremented here, once per graded Check. When a card reaches ``Known``
-    (``1/1/0``) for the first time, it is enrolled into daily SRS reviews
-    starting tomorrow.
+    ``row`` already contains the card's new ``checks``, ``streak``, and
+    scheduling metadata. The visit counter and set ``practice_step`` are
+    persisted in the same transaction, once per graded Check. When a card
+    reaches ``Known`` (``1/1/0``) for the first time, it is enrolled into daily
+    SRS reviews starting tomorrow.
     """
     from learning_app.data.review_service import enroll_card_if_known
 
@@ -297,7 +308,13 @@ def save_card_answer(card_id: str, row: pd.Series, *, correct: bool, visit_id: s
         card = session.get(Card, str(card_id))
         if card is None:
             return
-        _apply_progress(card, row)
+        _apply_progress(card, row, previous=card)
+        learning_set = session.get(LearningSet, card.set_id)
+        if learning_set is not None:
+            next_step = max(int(learning_set.practice_step or 0) + 1, int(card.last_checked_step or 0))
+            learning_set.practice_step = next_step
+            card.last_checked_step = next_step
+            session.add(learning_set)
         session.add(card)
         enroll_card_if_known(session, card)
         if not visit_id:
@@ -309,6 +326,16 @@ def save_card_answer(card_id: str, row: pd.Series, *, correct: bool, visit_id: s
         if correct:
             visit.correct_answers += 1
         session.add(visit)
+
+
+def get_set_practice_step(file_name: str) -> int:
+    """Return the stored monotonic ``practice_step`` for ``file_name``, or ``0``."""
+    ensure_db()
+    with _session() as session:
+        learning_set = _set_by_name(session, _basename(file_name))
+        if learning_set is None:
+            return 0
+        return max(int(learning_set.practice_step or 0), 0)
 
 
 def get_learning_set(file_name: str) -> LearningSet | None:
@@ -352,10 +379,20 @@ def iter_speakable_sets() -> list[tuple[LearningSet, list[Card]]]:
 
 
 def export_set_csv_bytes(file_name: str) -> bytes:
-    """Build a set CSV, including ``checks`` and omitting the card id."""
+    """Build a set CSV, including ``checks`` and omitting internal scheduling/id columns."""
     frame = load_set_frame(file_name)
-    if CARD_ID_COLUMN in frame.columns:
-        frame = frame.drop(columns=[CARD_ID_COLUMN])
+    internal = [
+        column
+        for column in (
+            CARD_ID_COLUMN,
+            STREAK_COLUMN,
+            LAST_CHECKED_STEP_COLUMN,
+            LAST_CHECKED_AT_COLUMN,
+        )
+        if column in frame.columns
+    ]
+    if internal:
+        frame = frame.drop(columns=internal)
     return frame.to_csv(index=True).encode("utf-8")
 
 
@@ -513,6 +550,9 @@ def _detach_card(card: Card) -> Card:
         good_answers_in_a_row=card.good_answers_in_a_row,
         word_to_learn=card.word_to_learn,
         checks=card.checks,
+        streak=card.streak,
+        last_checked_step=card.last_checked_step,
+        last_checked_at=card.last_checked_at,
     )
 
 
@@ -529,9 +569,25 @@ def _cards_to_frame(kind: str, cards: list[Card]) -> pd.DataFrame:
         row[StatsColumns.GOOD_ANSWERS_IN_A_ROW.value] = bool(card.good_answers_in_a_row)
         row[StatsColumns.WORD_TO_LEARN.value] = bool(card.word_to_learn)
         row[CHECKS_COLUMN] = int(card.checks)
+        row[STREAK_COLUMN] = int(card.streak)
+        row[LAST_CHECKED_STEP_COLUMN] = int(card.last_checked_step)
+        row[LAST_CHECKED_AT_COLUMN] = (
+            _iso(card.last_checked_at) if card.last_checked_at is not None else None
+        )
         row[CARD_ID_COLUMN] = card.id
         rows.append(row)
-    frame = pd.DataFrame(rows, columns=[*content, *_STAT_FIELDS, CHECKS_COLUMN, CARD_ID_COLUMN])
+    frame = pd.DataFrame(
+        rows,
+        columns=[
+            *content,
+            *_STAT_FIELDS,
+            CHECKS_COLUMN,
+            STREAK_COLUMN,
+            LAST_CHECKED_STEP_COLUMN,
+            LAST_CHECKED_AT_COLUMN,
+            CARD_ID_COLUMN,
+        ],
+    )
     if cards:
         frame.index = [card.position for card in cards]
     return frame
@@ -661,19 +717,116 @@ def _ensure_include_in_reviews_column(engine: Engine) -> None:
         )
 
 
+def _ensure_learning_set_practice_step_column(engine: Engine) -> None:
+    """Add ``practice_step`` to an older ``learning_set`` table."""
+    with engine.begin() as connection:
+        rows = connection.exec_driver_sql("PRAGMA table_info(learning_set)").fetchall()
+        names = {row[1] for row in rows}
+        if not names or "practice_step" in names:
+            return
+        connection.exec_driver_sql(
+            "ALTER TABLE learning_set ADD COLUMN practice_step INTEGER NOT NULL DEFAULT 0"
+        )
+
+
+def _ensure_card_scheduling_columns(engine: Engine) -> None:
+    """Add ``streak``, ``last_checked_step``, and ``last_checked_at`` to an older ``card`` table."""
+    with engine.begin() as connection:
+        rows = connection.exec_driver_sql("PRAGMA table_info(card)").fetchall()
+        names = {row[1] for row in rows}
+        if not names:
+            return
+        if STREAK_COLUMN not in names:
+            connection.exec_driver_sql(
+                "ALTER TABLE card ADD COLUMN streak INTEGER NOT NULL DEFAULT 0"
+            )
+            connection.exec_driver_sql(
+                """
+                UPDATE card
+                SET streak = CASE
+                    WHEN good_answer = 0 THEN 0
+                    WHEN good_answers_in_a_row = 1 AND word_to_learn = 0 AND (checks - correct_answers) >= 1 THEN 3
+                    WHEN good_answers_in_a_row = 1 THEN 2
+                    ELSE 1
+                END
+                """
+            )
+        if LAST_CHECKED_STEP_COLUMN not in names:
+            connection.exec_driver_sql(
+                "ALTER TABLE card ADD COLUMN last_checked_step INTEGER NOT NULL DEFAULT 0"
+            )
+        if LAST_CHECKED_AT_COLUMN not in names:
+            connection.exec_driver_sql(
+                "ALTER TABLE card ADD COLUMN last_checked_at DATETIME"
+            )
+
+
+def _inferred_streak(
+    *,
+    good_answer: bool,
+    good_answers_in_a_row: bool,
+    word_to_learn: bool,
+    checks: int,
+    correct_answers: int,
+) -> int:
+    """Infer ``streak`` from ``G/S/W`` flags and mistake count for legacy rows."""
+    if not good_answer:
+        return 0
+    if good_answers_in_a_row:
+        if not word_to_learn and max(checks - correct_answers, 0) >= 1:
+            return 3
+        return 2
+    return 1
+
+
 def _apply_progress(card: Card, row: pd.Series, previous: Card | None = None) -> None:
+    prev_flags = (
+        (previous.good_answer, previous.good_answers_in_a_row, previous.word_to_learn)
+        if previous is not None
+        else None
+    )
+    prev_streak = previous.streak if previous is not None else 0
+    prev_checks = previous.checks if previous is not None else 0
+    prev_last_step = previous.last_checked_step if previous is not None else 0
+    prev_last_at = previous.last_checked_at if previous is not None else None
+
     card.correct_answers = _as_int(row.get(StatsColumns.CORRECT_ANSWERS.value), 0)
     card.good_answer = _as_bool(row.get(StatsColumns.GOOD_ANSWER.value), False)
     card.good_answers_in_a_row = _as_bool(row.get(StatsColumns.GOOD_ANSWERS_IN_A_ROW.value), False)
     card.word_to_learn = _as_bool(row.get(StatsColumns.WORD_TO_LEARN.value), False)
-    if CHECKS_COLUMN not in row.index:
-        card.checks = previous.checks if previous is not None else 0
-        return
-    raw = row[CHECKS_COLUMN]
-    if _is_missing(raw):
-        card.checks = previous.checks if previous is not None else 0
-        return
-    card.checks = _as_int(raw, 0)
+    if CHECKS_COLUMN not in row.index or _is_missing(row[CHECKS_COLUMN]):
+        card.checks = prev_checks
+    else:
+        card.checks = _as_int(row[CHECKS_COLUMN], 0)
+
+    if STREAK_COLUMN in row.index and not _is_missing(row[STREAK_COLUMN]):
+        card.streak = max(_as_int(row[STREAK_COLUMN], 0), 0)
+    elif prev_flags == (card.good_answer, card.good_answers_in_a_row, card.word_to_learn):
+        card.streak = prev_streak
+    else:
+        card.streak = _inferred_streak(
+            good_answer=card.good_answer,
+            good_answers_in_a_row=card.good_answers_in_a_row,
+            word_to_learn=card.word_to_learn,
+            checks=card.checks,
+            correct_answers=card.correct_answers,
+        )
+
+    if LAST_CHECKED_STEP_COLUMN in row.index and not _is_missing(row[LAST_CHECKED_STEP_COLUMN]):
+        card.last_checked_step = max(_as_int(row[LAST_CHECKED_STEP_COLUMN], 0), 0)
+    else:
+        card.last_checked_step = prev_last_step
+
+    if LAST_CHECKED_AT_COLUMN in row.index:
+        raw_at = row[LAST_CHECKED_AT_COLUMN]
+        if _is_missing(raw_at) or str(raw_at).strip() == "":
+            card.last_checked_at = None
+        elif isinstance(raw_at, datetime):
+            card.last_checked_at = raw_at if raw_at.tzinfo is not None else raw_at.replace(tzinfo=UTC)
+        else:
+            card.last_checked_at = _parse_datetime(raw_at)
+    else:
+        card.last_checked_at = prev_last_at
 
 
 def _content_text(value: object) -> str:
@@ -861,25 +1014,36 @@ def _import_catalog_row(engine, catalog_row, frame, basename, kind, db_override_
                 else 0,
                 0,
             )
+            good_answer = _as_bool(
+                row.get(StatsColumns.GOOD_ANSWER.value) if StatsColumns.GOOD_ANSWER.value in row.index else False,
+                False,
+            )
+            good_answers_in_a_row = _as_bool(
+                row.get(StatsColumns.GOOD_ANSWERS_IN_A_ROW.value)
+                if StatsColumns.GOOD_ANSWERS_IN_A_ROW.value in row.index
+                else False,
+                False,
+            )
+            word_to_learn = _as_bool(
+                row.get(StatsColumns.WORD_TO_LEARN.value) if StatsColumns.WORD_TO_LEARN.value in row.index else False,
+                False,
+            )
+            checks = _migrated_checks(row, correct)
             card = Card(
                 set_id=learning_set.id,
                 position=position,
                 correct_answers=correct,
-                good_answer=_as_bool(
-                    row.get(StatsColumns.GOOD_ANSWER.value) if StatsColumns.GOOD_ANSWER.value in row.index else False,
-                    False,
+                good_answer=good_answer,
+                good_answers_in_a_row=good_answers_in_a_row,
+                word_to_learn=word_to_learn,
+                checks=checks,
+                streak=_inferred_streak(
+                    good_answer=good_answer,
+                    good_answers_in_a_row=good_answers_in_a_row,
+                    word_to_learn=word_to_learn,
+                    checks=checks,
+                    correct_answers=correct,
                 ),
-                good_answers_in_a_row=_as_bool(
-                    row.get(StatsColumns.GOOD_ANSWERS_IN_A_ROW.value)
-                    if StatsColumns.GOOD_ANSWERS_IN_A_ROW.value in row.index
-                    else False,
-                    False,
-                ),
-                word_to_learn=_as_bool(
-                    row.get(StatsColumns.WORD_TO_LEARN.value) if StatsColumns.WORD_TO_LEARN.value in row.index else False,
-                    False,
-                ),
-                checks=_migrated_checks(row, correct),
             )
             _apply_content(card, row, kind)
             session.add(card)

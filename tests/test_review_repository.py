@@ -232,7 +232,12 @@ def test_edit_set_menu_preserves_card_id_and_card_review_on_content_edit():
     assert bool(reloaded.loc[0, StatsColumns.GOOD_ANSWER.value]) is False
 
     with Session(get_engine()) as session:
+        card = session.get(Card, original_card_id)
         review = session.get(CardReview, original_card_id)
+        assert card is not None
+        assert card.streak == 0
+        assert card.last_checked_step == 0
+        assert card.last_checked_at is None
         assert review is not None
         assert review.interval_days == 1
 

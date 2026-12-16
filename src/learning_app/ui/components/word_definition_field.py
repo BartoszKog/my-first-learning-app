@@ -19,6 +19,7 @@ from learning_app.ui.layout_host import control_is_on_page
 from learning_app.ui.layout_metrics import (
     LayoutMetrics,
     LayoutMetricsStore,
+    is_mobile_platform,
     is_windows_platform,
     learn_definition_field_width,
 )
@@ -37,12 +38,11 @@ class WordDefinitionField(BaseWordField):
     Shows the definition prompt and a single answer field, with progress and
     the optional ``WordListMenu`` when ``session`` is ``False``. A card's
     example sentence follows the set's ``example_mode``: hidden, shown after
-    Check, or shown with blank gaps before Check. Try again restores those
-    blank gaps for ``"hint"`` and ``"after_check"``. Typing the gap texts in
-    order counts as a correct answer while those blanks are on screen: before
-    Check in ``"hint"``, and on the retype in ``"after_check"`` when retype
-    until correct is on. The first Check in ``"after_check"`` still requires
-    the word, because the gaps stay hidden until then.
+    Check, or shown with blank gaps before Check. Typing the gap texts in
+    order counts as a correct answer only while those blanks are on screen
+    (``"hint"`` mode). In ``"after_check"``, a card returning after a wrong
+    answer behaves just like on its first appearance: the example stays hidden
+    until Check.
     """
 
     def __init__(self, file_name, page=None, width=300, session=False):
@@ -70,14 +70,15 @@ class WordDefinitionField(BaseWordField):
         self.word = WordField(label="", width=field_width)
         self.word.text_size = 30
         self.word.text_align = ft.TextAlign.CENTER
+        shortcuts_on = not is_mobile_platform(page)
         self.checkButton = ft.Button(
             content="Start",
             on_click=self.on_check_click,
-            tooltip="Ctrl+Enter",
+            tooltip="Ctrl+Enter" if shortcuts_on else None,
         )
         self.speakButton = ft.IconButton(
             icon=ft.Icons.VOLUME_UP,
-            tooltip="Pronounce word (Ctrl+S)",
+            tooltip="Pronounce word (Ctrl+S)" if shortcuts_on else "Pronounce word",
             on_click=self.on_speak_click,
             disabled=True,
         )
@@ -111,6 +112,7 @@ class WordDefinitionField(BaseWordField):
 
         self.menu_control = WordListMenu(file_name, on_back=self.back, width=width)
         self.controls = [self.menu_control] if not session else []
+        self._apply_session_chrome_widths(field_width, width)
 
     def apply_layout(self, metrics: LayoutMetrics | None = None):
         if metrics is None:
@@ -121,6 +123,7 @@ class WordDefinitionField(BaseWordField):
         self.word.feedback.width = field_width
         self.exampleText.width = field_width
         self.pb.width = field_width
+        self._apply_session_chrome_widths(field_width, metrics.form_width)
         if self.menu_control in self.controls:
             self.menu_control.apply_layout(metrics)
         elif control_is_on_page(self):
@@ -147,12 +150,8 @@ class WordDefinitionField(BaseWordField):
         else:
             self.menu()
         self._set_speak_unlocked(False)
+        self._refresh_session_chrome()
         self.update()
-
-    def prepare_retry(self):
-        self.word.reset()
-        self._set_speak_unlocked(False)
-        self._show_example(filled=False, blanks=True)
 
     def _load_example(self):
         row = self.words.get_current_row()
@@ -161,10 +160,8 @@ class WordDefinitionField(BaseWordField):
         self._example = "" if example_sentence_error(text) else text
         self._example_mode = effective_set_settings(self.file_name).example_mode
 
-    def _show_example(self, filled: bool, *, blanks: bool = False):
-        show_blanks = not filled and (
-            self._example_mode == "hint" or (blanks and self._example_mode == "after_check")
-        )
+    def _show_example(self, filled: bool):
+        show_blanks = not filled and self._example_mode == "hint"
         show_filled = filled and self._example_mode in {"hint", "after_check"}
         shown = self._example != "" and (show_blanks or show_filled)
         self._blank_gaps_shown = shown and show_blanks
@@ -188,9 +185,19 @@ class WordDefinitionField(BaseWordField):
         if self.word.is_awaiting_input():
             self._focus_field(self.word)
 
+    def _speak_shortcut_visible(self) -> bool:
+        return self._speak_unlocked and self._shortcuts_enabled()
+
+    def _sync_shortcut_tooltips(self):
+        super()._sync_shortcut_tooltips()
+        if self._shortcuts_enabled():
+            self.speakButton.tooltip = "Pronounce word (Ctrl+S)"
+        else:
+            self.speakButton.tooltip = "Pronounce word"
+
     def _register_ctrl_enter(self):
         super()._register_ctrl_enter()
-        if self._ctrl_s_registered:
+        if not self._shortcuts_enabled() or self._ctrl_s_registered:
             return
         push_ctrl_s_action(self._get_page(), self._on_ctrl_s)
         self._ctrl_s_registered = True
@@ -226,6 +233,7 @@ class WordDefinitionField(BaseWordField):
     def _set_speak_unlocked(self, unlocked: bool) -> None:
         self._speak_unlocked = unlocked
         self.speakButton.disabled = not unlocked
+        self._refresh_session_chrome()
 
     async def on_speak_click(self, e):
         await self._speak_current_word(True)

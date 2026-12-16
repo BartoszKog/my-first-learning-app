@@ -12,6 +12,7 @@ body and fails if it is missing.
 ## [Unreleased]
 
 ### Added
+- Learn sessions show a blue line, "A correct answer will mark this card as Known.", above the progress bar before Check when one more correct answer would mark the card Known (`1/0/0`, or `1/1/1` after a mistake). Desktop sessions also show a shortcut bar at the bottom (Ctrl+Enter follows Check / Next, Ctrl+B back, Ctrl+S speak on definitions after Check). Phones and tablets hide that bar and do not register those session shortcuts
 - Local SQLite store (`learning.sqlite`) for sets, cards, per-set overrides, and a visit log opened from the learn screen; graded Checks update that card and the open visit
 - One-time startup copy of existing `files.csv` sets into the database, without importing the same file again or bringing a deleted set back
 - Optional example sentence on definition cards. One `{}` is one gap and can hold a word or a phrase (`{on purpose}`); another pair is for sentence words between the answers (`I {keep} him {in line}.`). A sentence can hold up to four gaps, and `/` inside a gap is another accepted form
@@ -19,12 +20,16 @@ body and fails if it is missing.
 - Example field on the definition edit card, with a preview that highlights the gaps
 - After a wrong Check, the typed answer appears under the field with wrong letters struck through in red and missing letters inserted in green. Blank fields show nothing
 - **Hardest** filter chip on the word list (after Previous session), showing every card with at least one mistake (`checks - correct_answers >= 1`, including Known cards) sorted by most mistakes first and then lower accuracy, with a muted mistake/accuracy footer (`3 mistakes · 40% correct`) in that view only and a `No mistakes yet.` message when none qualify
+- SQLite scheduling columns (`learning_set.practice_step`, `card.streak`, `card.last_checked_step`, `card.last_checked_at`) with automatic startup migration and streak backfill for existing databases
+- Transparent light and dark learning-algorithm state graphs (`graph_light.png`, `graph_dark.png`) that match every app background shade on the Info screen and follow `prefers-color-scheme` in `README.md`
 
 ### Changed
+- Improve the learning queue and mastery threshold: cap the active in-progress working set at `3 × queue_size`, schedule due active cards by difficulty cooldown (immediately for `0/0/1`, after ~1 round for `1/0/1`, and after ~2 rounds for `1/0/0` and `1/1/1`), and require 2 consecutive correct answers to reach Known without mistakes or 3 consecutive correct answers after any mistake
+- With **Retype until correct** on, a wrong answer advances via **Next** instead of blocking on Try again and re-queues the card later in the same session (3 -> 2 -> 1 cards later, or 2 -> 1 for cards with prior mistakes) until typed correctly; word-formation cards keep already-correct fields filled and locked when they return, definition cards in After check mode keep the example hidden until Check, stats record once per card per session, and the session progress bar advances only on a correct answer. On word-formation cards that credit is per field: one newly correct field out of four adds 0.25, already-locked fields are not counted again, and the card still totals 1 when every field is correct
 - Default **Example sentences** mode to Hint for new installs and Restore defaults (existing saved preference is unchanged)
 - Delete and Set default progress confirmations name the set. The title is teal, without quotation marks, and the sentence still says whether the set is words or definitions
-- With Retype until correct on, the learn-session bar counts a card answered wrong only after Next, not on the first Check
-- Progress bars count a card whose last answer was correct but is not Known yet as half a word (was a quarter). Checked cards with a wrong last answer stay at a quarter
+- Progress bars count cards one step from Known (`1/0/0`, `1/1/1`) as `0.5`, a 1-streak relearning card (`1/0/1`) as `0.3`, and a checked card with a wrong last answer (`0/0/1`) as `0.1`
+- Update the learning algorithm documentation, `README.md`, and in-app Info screen for the working-set queue, 2/3 mastery path, deferred retry flow, and scheduling schema columns
 - CSV is the import, export, and demo-template format. Home, create, edit, learn, reset, and delete read and write the database
 - Tile use count is the old catalog balance plus later visits. Opening a set records a visit and does not increment that balance
 - Document the SQLite store, visit log, `checks`, and the CSV migration

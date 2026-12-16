@@ -276,6 +276,133 @@ def test_good_and_bad_answers_share_one_visit(isolated_csv_dir: Path):
     reset = {card.verb: card for card in cards_for("visit_words.csv")}
     assert reset[first_verb].checks == 0
     assert reset[first_verb].correct_answers == 0
+    assert reset[first_verb].streak == 0
+    assert reset[first_verb].last_checked_step == 0
+    assert reset[first_verb].last_checked_at is None
+    assert get_learning_set("visit_words.csv").practice_step == 0
     kept = next(row for row in visits_for("visit_words.csv") if row.checks)
     assert kept.checks == 2
     assert kept.correct_answers == 1
+
+
+def test_scheduling_columns_persist_and_export_omits_internal_columns(isolated_csv_dir: Path):
+    import io
+
+    from learning_app.data.constants import (
+        CARD_ID_COLUMN,
+        LAST_CHECKED_AT_COLUMN,
+        LAST_CHECKED_STEP_COLUMN,
+        STREAK_COLUMN,
+    )
+    from learning_app.data.repository import export_set_csv_bytes, get_set_practice_step
+
+    save_set(pd.DataFrame([_words_row(verb="run"), _words_row(verb="jump")]), "sched_words.csv")
+    words = AppData("sched_words.csv")
+    words.current_word_index = 0
+    words.good_answer_at_current_row()
+    words.current_word_index = 1
+    words.bad_answer_at_current_row()
+
+    assert get_set_practice_step("sched_words.csv") == 2
+    stored = {card.verb: card for card in cards_for("sched_words.csv")}
+    assert stored["run"].streak == 1
+    assert stored["run"].last_checked_step == 1
+    assert stored["run"].last_checked_at is not None
+    assert stored["jump"].streak == 0
+    assert stored["jump"].last_checked_step == 2
+    assert stored["jump"].last_checked_at is not None
+
+    exported = pd.read_csv(io.BytesIO(export_set_csv_bytes("sched_words.csv")), index_col=0)
+    for internal in (
+        CARD_ID_COLUMN,
+        STREAK_COLUMN,
+        LAST_CHECKED_STEP_COLUMN,
+        LAST_CHECKED_AT_COLUMN,
+    ):
+        assert internal not in exported.columns
+
+
+def test_ensure_db_adds_scheduling_columns_and_backfills_streak(isolated_csv_dir: Path):
+    import sqlite3
+
+    db_path = FilePathManager.get_db_path()
+    with sqlite3.connect(db_path) as connection:
+        connection.execute(
+            """
+            CREATE TABLE learning_set (
+                id TEXT PRIMARY KEY,
+                kind TEXT NOT NULL,
+                title TEXT NOT NULL,
+                subtitle TEXT NOT NULL DEFAULT '',
+                created_at DATETIME NOT NULL,
+                last_used DATETIME,
+                use_count INTEGER NOT NULL DEFAULT 0,
+                source_file_name TEXT UNIQUE,
+                tts_language TEXT,
+                tts_auto_speak BOOLEAN,
+                speakers_word_formations BOOLEAN,
+                speakers_word BOOLEAN,
+                speakers_definition BOOLEAN,
+                speakers_example BOOLEAN,
+                retry_until_correct BOOLEAN,
+                queue_size INTEGER,
+                example_mode TEXT
+            )
+            """
+        )
+        connection.execute(
+            """
+            CREATE TABLE card (
+                id TEXT PRIMARY KEY,
+                set_id TEXT NOT NULL,
+                position INTEGER NOT NULL,
+                verb TEXT NOT NULL DEFAULT '',
+                person TEXT NOT NULL DEFAULT '',
+                thing TEXT NOT NULL DEFAULT '',
+                adjective TEXT NOT NULL DEFAULT '',
+                adverb TEXT NOT NULL DEFAULT '',
+                definition TEXT NOT NULL DEFAULT '',
+                word TEXT NOT NULL DEFAULT '',
+                example_sentence TEXT NOT NULL DEFAULT '',
+                correct_answers INTEGER NOT NULL DEFAULT 0,
+                good_answer INTEGER NOT NULL DEFAULT 0,
+                good_answers_in_a_row INTEGER NOT NULL DEFAULT 0,
+                word_to_learn INTEGER NOT NULL DEFAULT 0,
+                checks INTEGER NOT NULL DEFAULT 0
+            )
+            """
+        )
+        connection.execute(
+            """
+            INSERT INTO learning_set (id, kind, title, subtitle, created_at, source_file_name)
+            VALUES ('set-1', 'words', 'Legacy', '', '2025-01-01T00:00:00+00:00', 'legacy_words.csv')
+            """
+        )
+        connection.executemany(
+            """
+            INSERT INTO card (
+                id, set_id, position, verb, correct_answers,
+                good_answer, good_answers_in_a_row, word_to_learn, checks
+            ) VALUES (?, 'set-1', ?, ?, ?, ?, ?, ?, ?)
+            """,
+            [
+                ("c0", 0, "unverified", 0, 0, 0, 0, 0),
+                ("c1", 1, "one_good", 1, 1, 0, 0, 1),
+                ("c2", 2, "two_hard", 2, 1, 1, 1, 3),
+                ("c3", 3, "known_clean", 2, 1, 1, 0, 2),
+                ("c4", 4, "known_hard", 3, 1, 1, 0, 5),
+            ],
+        )
+
+    ensure_db()
+    by_verb = {card.verb: card for card in cards_for("legacy_words.csv")}
+    assert by_verb["unverified"].streak == 0
+    assert by_verb["one_good"].streak == 1
+    assert by_verb["two_hard"].streak == 2
+    assert by_verb["known_clean"].streak == 2
+    assert by_verb["known_hard"].streak == 3
+    assert get_learning_set("legacy_words.csv").practice_step == 0
+
+    # Idempotent re-run must keep columns and values intact.
+    _remigrate()
+    assert cards_for("legacy_words.csv")[4].streak == 3

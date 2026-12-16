@@ -19,9 +19,9 @@ class LearnPreferences:
     """Runtime learn settings loaded at startup and edited from Settings.
 
     Attributes:
-        retry_until_correct: When ``True``, a wrong Check requires a correct
-            retype before the queue advances. Extra attempts do not change
-            set statistics.
+        retry_until_correct: When ``True``, a wrong Check re-queues the card
+            later in the same session until typed correctly. Extra attempts
+            do not change set statistics.
         word_formations_queue_size: Max items ``draw_index_group`` draws for
             a word-formation set (``kind == "words"``).
         definitions_queue_size: Max items ``draw_index_group`` draws for a

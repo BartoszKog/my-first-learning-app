@@ -11,7 +11,10 @@ from learning_app.data.constants import (
     CARD_ID_COLUMN,
     CHECKS_COLUMN,
     EXAMPLE_SENTENCE_COLUMN,
+    LAST_CHECKED_AT_COLUMN,
+    LAST_CHECKED_STEP_COLUMN,
     MAX_ROWS,
+    STREAK_COLUMN,
     PartsOfSpeech,
     StatsColumns,
     WordDefinitions,
@@ -265,6 +268,9 @@ class EditSetMenu(RoutableScreenMixin, ft.Column):
             StatsColumns.GOOD_ANSWER.value,
             StatsColumns.WORD_TO_LEARN.value,
             CHECKS_COLUMN,
+            STREAK_COLUMN,
+            LAST_CHECKED_STEP_COLUMN,
+            LAST_CHECKED_AT_COLUMN,
             CARD_ID_COLUMN,
         ]
 
@@ -295,6 +301,9 @@ class EditSetMenu(RoutableScreenMixin, ft.Column):
                         StatsColumns.GOOD_ANSWER.value: False,
                         StatsColumns.WORD_TO_LEARN.value: False,
                         CHECKS_COLUMN: 0,
+                        STREAK_COLUMN: 0,
+                        LAST_CHECKED_STEP_COLUMN: 0,
+                        LAST_CHECKED_AT_COLUMN: None,
                         CARD_ID_COLUMN: existing_card_id,
                     })
                     new_data.append(values)

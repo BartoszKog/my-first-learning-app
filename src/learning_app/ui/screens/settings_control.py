@@ -609,10 +609,11 @@ class SettingsControl(RoutableScreenMixin, ft.Column):
             alignment=ft.MainAxisAlignment.START,
         )
         self.retry_until_correct_description = ft.Text(
-            "After a wrong answer, type the correct one before continuing. "
-            "Extra attempts do not change statistics. This is the default for "
-            "every set. Open a set's menu and choose Set settings to change "
-            "it for that set.",
+            "After a wrong answer, click Next to continue and the missed card "
+            "returns later in the same session until typed correctly. Extra "
+            "attempts do not change statistics. This is the default for every "
+            "set. Open a set's menu and choose Set settings to change it for "
+            "that set.",
             size=14,
             width=self._content_width,
         )
@@ -635,9 +636,7 @@ class SettingsControl(RoutableScreenMixin, ft.Column):
             "When a definition card shows its example. Definition sets only. "
             "After Check shows the full sentence once you answer. Hint shows "
             "it with blank gaps before you answer, and typing the gap words in "
-            "order also counts as correct. With Retype until correct, After "
-            "Check shows those blank gaps on the retype, and the gap words "
-            "count there too. A set can change this from its menu "
+            "order also counts as correct. A set can change this from its menu "
             "(Set settings).",
             size=14,
             width=self._content_width,

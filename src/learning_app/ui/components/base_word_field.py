@@ -1,21 +1,70 @@
 import threading
+from fractions import Fraction
 
 import flet as ft
 
 from learning_app.data.app_data import AppData, set_default_progress
 from learning_app.data.set_settings import effective_set_settings
-from learning_app.ui.keyboard_shortcuts import pop_ctrl_enter_action, push_ctrl_enter_action
+from learning_app.ui.app_theme import AppTheme
+from learning_app.ui.keyboard_shortcuts import (
+    pop_ctrl_enter_action,
+    push_ctrl_enter_action,
+)
+from learning_app.ui.layout_metrics import is_mobile_platform
 from learning_app.ui.page_functions import create_alert_dialog
 
-_SESSION_PRIMARY_LABELS = frozenset({"Check", "Try again", "Next"})
+_SESSION_PRIMARY_LABELS = frozenset({"Check", "Next"})
+KNOWN_HINT_TEXT = "A correct answer will mark this card as Known."
+_KNOWN_HINT_COLOR_DARK = ft.Colors.BLUE_300
+_KNOWN_HINT_COLOR_LIGHT = ft.Colors.BLUE_700
+
+
+def known_hint_color():
+    """Blue for the Known hint. Lighter on a dark theme, deeper on a light one."""
+    if AppTheme.is_dark_mode():
+        return _KNOWN_HINT_COLOR_DARK
+    return _KNOWN_HINT_COLOR_LIGHT
+
+
+def _shortcut_label(text: str) -> ft.Text:
+    return ft.Text(text, size=12, color=ft.Colors.OUTLINE)
+
+
+def _key_hint(keys: str, label: ft.Text) -> ft.Row:
+    return ft.Row(
+        tight=True,
+        spacing=6,
+        vertical_alignment=ft.CrossAxisAlignment.CENTER,
+        controls=[
+            ft.Container(
+                content=ft.Text(
+                    keys,
+                    size=11,
+                    font_family="monospace",
+                    color=ft.Colors.ON_SURFACE_VARIANT,
+                ),
+                border=ft.Border.all(1, ft.Colors.OUTLINE_VARIANT),
+                border_radius=4,
+                padding=ft.Padding.symmetric(horizontal=5, vertical=1),
+                bgcolor=ft.Colors.with_opacity(0.08, ft.Colors.ON_SURFACE),
+            ),
+            label,
+        ],
+    )
 
 
 class BaseWordField(ft.Column):
     """Shared learn menu and session loop over one ``AppData`` set.
 
     Subclasses supply visible fields and buttons. This base owns starting and
-    stopping a session, checking answers, advancing the practice group, and
-    offering progress reset when every row is learned.
+    stopping a session, checking answers, advancing the practice group,
+    re-queueing missed cards later in the session when ``retry_until_correct``
+    is enabled, and offering progress reset when every row is learned.
+
+    During a session the Known hint is the first control, above the progress
+    bar. It is shown only before Check, and only when the next correct answer
+    would mark the card Known. On a phone or tablet the session does not
+    register keyboard shortcuts and does not show the shortcut bar.
 
     Args:
         file_name: Set basename or path loaded into ``AppData``.
@@ -28,16 +77,50 @@ class BaseWordField(ft.Column):
         self.horizontal_alignment = ft.CrossAxisAlignment.CENTER
         if session:
             self.expand = True
-            self.alignment = ft.MainAxisAlignment.CENTER
+            self.alignment = ft.MainAxisAlignment.START
+            self.spacing = 0
         self.words = AppData(file_name)
         self.file_name = file_name
         self._app_page = page
         self.session = session
         self._session_active = False
-        self._retrying_after_wrong = False
-        self._progress_pending = False
+        self._session_graded_indexes: set[object] = set()
+        self._session_fail_counts: dict[object, int] = {}
+        self._session_retry_base_offsets: dict[object, int] = {}
         self._ctrl_enter_registered = False
         self.lock = threading.Lock()
+        self.known_hint = ft.Text(
+            KNOWN_HINT_TEXT,
+            size=13,
+            text_align=ft.TextAlign.CENTER,
+            color=known_hint_color(),
+            visible=False,
+        )
+        self._session_body = ft.Column(
+            expand=True,
+            spacing=10,
+            alignment=ft.MainAxisAlignment.CENTER,
+            horizontal_alignment=ft.CrossAxisAlignment.CENTER,
+        )
+        self._enter_hint_label = _shortcut_label("Check")
+        self._speak_hint = _key_hint("Ctrl+S", _shortcut_label("Speak"))
+        self._speak_hint.visible = False
+        self._shortcut_footer = ft.Container(
+            content=ft.Row(
+                controls=[
+                    _key_hint("Ctrl+Enter", self._enter_hint_label),
+                    _key_hint("Ctrl+B", _shortcut_label("Back")),
+                    self._speak_hint,
+                ],
+                alignment=ft.MainAxisAlignment.CENTER,
+                vertical_alignment=ft.CrossAxisAlignment.CENTER,
+                wrap=True,
+                spacing=14,
+                run_spacing=8,
+            ),
+            border=ft.Border(top=ft.BorderSide(1, ft.Colors.OUTLINE_VARIANT)),
+            padding=ft.Padding.only(left=12, top=10, right=12, bottom=12),
+        )
 
     def _get_check_button_text(self):
         text = getattr(self.checkButton, "text", None)
@@ -66,6 +149,7 @@ class BaseWordField(ft.Column):
         return page or self._app_page
 
     def did_mount(self):
+        self._sync_shortcut_tooltips()
         if self.session:
             self.start()
             if self._session_active:
@@ -79,8 +163,53 @@ class BaseWordField(ft.Column):
         self._unregister_ctrl_enter()
         self._session_active = False
 
+    def _shortcuts_enabled(self) -> bool:
+        """Keyboard shortcuts and the shortcut bar are for non-mobile devices."""
+        return not is_mobile_platform(self._get_page())
+
+    def _sync_shortcut_tooltips(self):
+        button = getattr(self, "checkButton", None)
+        if button is None:
+            return
+        button.tooltip = "Ctrl+Enter" if self._shortcuts_enabled() else None
+
+    def _speak_shortcut_visible(self) -> bool:
+        """Ctrl+S is a definitions-only shortcut, and only after Check."""
+        return False
+
+    def _apply_session_chrome_widths(self, field_width: float, form_width: float) -> None:
+        self.known_hint.width = field_width
+        if not self.session:
+            return
+        self.width = form_width
+        self._shortcut_footer.width = form_width
+
+    def _mount_session_layout(self):
+        self._sync_shortcut_tooltips()
+        self._session_body.controls = [self.known_hint, *self.active_controls]
+        self.controls.clear()
+        self.controls.append(self._session_body)
+        if self._shortcuts_enabled():
+            self.controls.append(self._shortcut_footer)
+
+    def _refresh_session_chrome(self) -> None:
+        if not self.session:
+            return
+        awaiting_check = self._get_check_button_text() == "Check"
+        self.known_hint.color = known_hint_color()
+        self.known_hint.visible = (
+            self._session_active
+            and awaiting_check
+            and self.words.is_one_correct_from_known()
+        )
+        label = self._get_check_button_text()
+        if label not in _SESSION_PRIMARY_LABELS:
+            label = "Check"
+        self._enter_hint_label.value = label
+        self._speak_hint.visible = self._speak_shortcut_visible()
+
     def _register_ctrl_enter(self):
-        if self._ctrl_enter_registered:
+        if not self._shortcuts_enabled() or self._ctrl_enter_registered:
             return
         push_ctrl_enter_action(self._get_page(), self._on_ctrl_enter)
         self._ctrl_enter_registered = True
@@ -152,18 +281,29 @@ class BaseWordField(ft.Column):
     def start(self):
         if not self.words.are_all_words_learned():
             self._session_active = True
-            self.controls.clear()
-            self.controls.extend(self.active_controls)
+            self._mount_session_layout()
             self.update()
             self.pb.reset()
-            self._retrying_after_wrong = False
-            self._progress_pending = False
+            self._session_graded_indexes = set()
+            self._session_fail_counts = {}
+            self._session_retry_base_offsets = {}
+            self.on_session_start()
             self._set_check_button_text("Check")
             length = self.words.draw_index_group(save_indexes_in_class_art=True)
             self.pb.set_max_qty(length)
             self.set_next_word()
+            self._refresh_session_chrome()
+            self.update()
         else:
             self.show_all_words_learned_dialog()
+
+    def _compute_retry_offset(self, index, prior_mistakes: int) -> int:
+        if index not in self._session_retry_base_offsets:
+            self._session_retry_base_offsets[index] = 2 if prior_mistakes >= 1 else 3
+        base_offset = self._session_retry_base_offsets[index]
+        fail_count = self._session_fail_counts.get(index, 0) + 1
+        self._session_fail_counts[index] = fail_count
+        return max(1, base_offset - (fail_count - 1))
 
     def on_check_click(self, e):
         with self.lock:
@@ -172,55 +312,69 @@ class BaseWordField(ft.Column):
                 self.checkButton.disabled = True
                 self.update()
                 all_correct = self.compare_all_words()
-                if self._retrying_after_wrong:
-                    if all_correct:
-                        self._retrying_after_wrong = False
-                        self._set_check_button_text("Next")
-                    else:
-                        self._set_check_button_text("Try again")
-                else:
+                idx = self.words.current_word_index
+                already_graded = idx in self._session_graded_indexes
+                prior_mistakes = self.words.row_mistakes(idx)
+
+                if not already_graded:
+                    self._session_graded_indexes.add(idx)
                     if all_correct:
                         self.words.good_answer_at_current_row()
-                        self._set_check_button_text("Next")
                     else:
                         self.words.bad_answer_at_current_row()
-                        if effective_set_settings(self.file_name).retry_until_correct:
-                            self._retrying_after_wrong = True
-                            self._progress_pending = True
-                            self._set_check_button_text("Try again")
-                        else:
-                            self._set_check_button_text("Next")
-                    if not self._progress_pending:
-                        self.pb.increase()
+
+                if all_correct:
+                    self.on_card_completed(idx)
+                elif effective_set_settings(self.file_name).retry_until_correct:
+                    offset = self._compute_retry_offset(idx, prior_mistakes)
+                    self.on_card_retry_scheduled(idx)
+                    self.words.requeue_current_row(offset)
+
+                delta = self.session_progress_delta(all_correct)
+                if delta:
+                    self.pb.increase_by_amount(delta)
+
+                self._set_check_button_text("Next")
                 self.checkButton.disabled = False
+                self._refresh_session_chrome()
                 self.update()
             elif button_text == "Next":
                 self.checkButton.disabled = True
                 self.update()
-                if self._progress_pending:
-                    self._progress_pending = False
-                    self.pb.increase()
-                self._retrying_after_wrong = False
                 self._set_check_button_text("Check")
                 self.set_next_word()
                 self.checkButton.disabled = False
-                self.update()
-            elif button_text == "Try again":
-                self.checkButton.disabled = True
-                self.update()
-                self.prepare_retry()
-                self._set_check_button_text("Check")
-                self.checkButton.disabled = False
+                self._refresh_session_chrome()
                 self.update()
 
     def _answer_is_revealed(self) -> bool:
-        return self._get_check_button_text() in {"Next", "Try again"}
+        return self._get_check_button_text() == "Next"
+
+    def on_session_start(self):
+        """Reset subclass per-session state when a new round starts."""
+        return
+
+    def on_card_retry_scheduled(self, index):
+        """Called when ``index`` is re-queued for a deferred retry in this session."""
+        return
+
+    def on_card_completed(self, index):
+        """Called when ``index`` is answered correctly in this session."""
+        return
+
+    def session_progress_delta(self, all_correct: bool) -> Fraction:
+        """Share of one card this Check adds to the session progress bar.
+
+        A finished card, and any Check while retry is off, counts as ``1``.
+        A miss with retry on counts as ``0`` until a subclass credits part of
+        the card, as word formations do per field.
+        """
+        if all_correct or not effective_set_settings(self.file_name).retry_until_correct:
+            return Fraction(1)
+        return Fraction(0)
 
     def compare_all_words(self):
         raise NotImplementedError("This method should be overridden in subclasses")
 
     def set_next_word(self):
-        raise NotImplementedError("This method should be overridden in subclasses")
-
-    def prepare_retry(self):
         raise NotImplementedError("This method should be overridden in subclasses")

@@ -89,7 +89,6 @@ class ReviewSessionControl(RoutableScreenMixin, ft.Column):
         self._study_day = local_review_day()
 
         self.expand = True
-        self.scroll = ft.ScrollMode.AUTO
         self.alignment = ft.MainAxisAlignment.START
         self.horizontal_alignment = ft.CrossAxisAlignment.CENTER
         self.spacing = 14
@@ -176,15 +175,32 @@ class ReviewSessionControl(RoutableScreenMixin, ft.Column):
             visible=False,
         )
 
+        self.stage_column = ft.Column(
+            controls=[
+                self.card_container,
+                self.show_answer_button,
+                self.rating_row,
+                self.summary_container,
+            ],
+            spacing=14,
+            tight=True,
+            alignment=ft.MainAxisAlignment.CENTER,
+            horizontal_alignment=ft.CrossAxisAlignment.CENTER,
+            scroll=ft.ScrollMode.AUTO,
+            width=width,
+        )
+        self.centered_stage = ft.Container(
+            content=self.stage_column,
+            expand=True,
+            alignment=ft.Alignment.CENTER,
+            width=width,
+        )
+
         self.controls = [
             self.top_bar,
             self.progress_label,
             self.progress_bar,
-            self.card_container,
-            self.show_answer_button,
-            self.rating_row,
-            self.summary_container,
-            ft.Container(height=24),
+            self.centered_stage,
         ]
 
         self._load_session(ignore_daily_cap=self.ignore_daily_cap)
@@ -613,6 +629,8 @@ class ReviewSessionControl(RoutableScreenMixin, ft.Column):
         inner_width = max(0, metrics.form_width - 32)
         self.top_bar.width = metrics.form_width
         self.progress_bar.width = metrics.form_width
+        self.centered_stage.width = metrics.form_width
+        self.stage_column.width = metrics.form_width
         self.card_container.width = metrics.form_width
         self.card_body.width = inner_width
         self.show_answer_button.width = metrics.form_width

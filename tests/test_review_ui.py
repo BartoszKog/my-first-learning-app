@@ -195,6 +195,20 @@ def test_review_session_flow_requeue_undo_and_keyboard():
     try:
         session = ReviewSessionControl(page=page, width=360)
         assert session.initial_count == 2
+        assert session.controls == [
+            session.top_bar,
+            session.progress_label,
+            session.progress_bar,
+            session.centered_stage,
+        ]
+        assert session.centered_stage.expand is True
+        assert session.centered_stage.alignment == ft.Alignment.CENTER
+        assert session.stage_column.controls == [
+            session.card_container,
+            session.show_answer_button,
+            session.rating_row,
+            session.summary_container,
+        ]
         assert session.revealed is False
         assert session.show_answer_button.visible is True
         assert session.rating_row.visible is False

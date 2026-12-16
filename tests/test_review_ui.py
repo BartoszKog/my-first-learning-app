@@ -203,7 +203,10 @@ def test_review_session_flow_requeue_undo_and_keyboard():
         ]
         assert session.centered_stage.expand is True
         assert session.centered_stage.alignment == ft.Alignment.CENTER
-        assert session.stage_column.controls == [
+        assert session.stage_column.controls == [session.stage_balance]
+        assert session.stage_balance.content is session.card_stage
+        assert session.stage_balance.padding.bottom > 0
+        assert session.card_stage.controls == [
             session.card_container,
             session.show_answer_button,
             session.rating_row,

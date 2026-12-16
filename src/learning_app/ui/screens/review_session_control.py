@@ -59,6 +59,13 @@ _WORD_FORM_LABELS: tuple[tuple[str, str], ...] = (
 
 _REQUEUE_OFFSET = 3
 
+# Matches the height of top_bar + progress_label + progress_bar + 3x14px spacing so
+# the card + action/rating block centers relative to the full available screen height
+# instead of only the area below the progress bar. Placed inside the scrollable stage
+# so tall cards on short screens clamp below the progress bar without losing bottom
+# viewport space or overlapping the header.
+_HEADER_BALANCE_HEIGHT = 105
+
 
 @dataclass
 class _SessionUndoState:
@@ -175,7 +182,7 @@ class ReviewSessionControl(RoutableScreenMixin, ft.Column):
             visible=False,
         )
 
-        self.stage_column = ft.Column(
+        self.card_stage = ft.Column(
             controls=[
                 self.card_container,
                 self.show_answer_button,
@@ -183,6 +190,17 @@ class ReviewSessionControl(RoutableScreenMixin, ft.Column):
                 self.summary_container,
             ],
             spacing=14,
+            tight=True,
+            horizontal_alignment=ft.CrossAxisAlignment.CENTER,
+            width=width,
+        )
+        self.stage_balance = ft.Container(
+            content=self.card_stage,
+            padding=ft.Padding.only(bottom=_HEADER_BALANCE_HEIGHT),
+            width=width,
+        )
+        self.stage_column = ft.Column(
+            controls=[self.stage_balance],
             tight=True,
             alignment=ft.MainAxisAlignment.CENTER,
             horizontal_alignment=ft.CrossAxisAlignment.CENTER,
@@ -631,6 +649,8 @@ class ReviewSessionControl(RoutableScreenMixin, ft.Column):
         self.progress_bar.width = metrics.form_width
         self.centered_stage.width = metrics.form_width
         self.stage_column.width = metrics.form_width
+        self.stage_balance.width = metrics.form_width
+        self.card_stage.width = metrics.form_width
         self.card_container.width = metrics.form_width
         self.card_body.width = inner_width
         self.show_answer_button.width = metrics.form_width

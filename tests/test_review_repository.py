@@ -25,6 +25,8 @@ from learning_app.data.constants import (
 from learning_app.data.models import Card, CardReview, LearningSet, ReviewLog
 from learning_app.data.repository import get_engine, init_db, reset_storage
 from learning_app.data.review_service import (
+    EXTRA_DUE_BATCH_SIZE,
+    EXTRA_NEW_BATCH_SIZE,
     build_review_queue,
     get_learning_set_include_in_reviews,
     get_review_dashboard_summary,
@@ -128,14 +130,99 @@ def test_daily_new_and_total_caps_and_review_more():
     assert after_cap.new_enrolled_today == 2
     assert after_cap.today_queue_count == 0
     assert after_cap.extra_available_count == 4
+    assert after_cap.extra_due_available == 0
+    assert after_cap.extra_new_available == 4
+    assert after_cap.due_tomorrow_total == 2
+    assert after_cap.daily_review_limit == 4
+    assert after_cap.daily_new_limit == 2
 
-    extra_queue = build_review_queue(
+    extra_new_queue = build_review_queue(
         today=today,
         daily_new_limit=2,
         daily_review_limit=4,
-        ignore_daily_cap=True,
+        extra_mode="new",
     )
-    assert len(extra_queue) == 4
+    assert len(extra_new_queue) == 2
+    assert all(item.is_new_enrollment and item.is_first_review for item in extra_new_queue)
+
+    extra_due_queue = build_review_queue(
+        today=today,
+        daily_new_limit=2,
+        daily_review_limit=4,
+        extra_mode="due",
+    )
+    assert extra_due_queue == []
+
+
+def test_split_extra_due_and_new_batches_and_tomorrow_forecast():
+    today = date(2026, 12, 16)
+    yesterday = today - timedelta(days=1)
+    file_name = "SplitExtra_definitions.csv"
+    # 20 due cards + 15 new Known cards
+    rows = [_definition_row(f"word{i}", f"def{i}", known=True) for i in range(35)]
+    frame = _create_definitions_set(file_name, "SplitExtra", rows)
+
+    for i in range(20):
+        card_id = str(frame.loc[i, CARD_ID_COLUMN])
+        record_review_grade(card_id, ReviewRating.GOOD, today=yesterday, is_new_enrollment=True)
+
+    # Set daily review limit to 50 and daily new limit to 15, then review 5 due cards
+    for i in range(5):
+        card_id = str(frame.loc[i, CARD_ID_COLUMN])
+        # Graded GOOD on reps==1 -> 6d interval (not due tomorrow)
+        record_review_grade(card_id, ReviewRating.GOOD, today=today, is_new_enrollment=False)
+
+    # With a 5-card daily review cap already met, 15 due + 15 new remain waiting
+    summary = get_review_dashboard_summary(
+        today=today,
+        daily_new_limit=15,
+        daily_review_limit=5,
+    )
+    assert summary.today_queue_count == 0
+    assert summary.extra_due_available == 15
+    assert summary.extra_new_available == 15
+    assert summary.extra_available_count == 30
+    # Remaining 15 unreviewed due cards carry into tomorrow's forecast
+    assert summary.due_tomorrow_total == 15
+
+    # Default caps (50 review / 15 new) still limit extra batches to smaller chunks (15 due / 10 new)
+    extra_due = build_review_queue(
+        today=today,
+        daily_new_limit=15,
+        daily_review_limit=50,
+        extra_mode="due",
+    )
+    assert len(extra_due) == min(15, EXTRA_DUE_BATCH_SIZE)
+    assert all(item.has_existing_review and not item.is_first_review for item in extra_due)
+
+    extra_new = build_review_queue(
+        today=today,
+        daily_new_limit=15,
+        daily_review_limit=50,
+        extra_mode="new",
+    )
+    assert len(extra_new) == EXTRA_NEW_BATCH_SIZE
+    assert all(item.is_new_enrollment and item.is_first_review for item in extra_new)
+
+
+def test_auto_enrolled_known_card_is_marked_first_review_until_graded():
+    file_name = "FirstReview_definitions.csv"
+    _create_definitions_set(
+        file_name,
+        "FirstReview",
+        [_definition_row("compass", "shows direction", known=False)],
+    )
+    app_data = AppData(file_name)
+    app_data.draw_index_group()
+    app_data.draw_new_row()
+    app_data.good_answer_at_current_row()
+    app_data.good_answer_at_current_row()
+
+    tomorrow = local_review_day() + timedelta(days=1)
+    queue = build_review_queue(today=tomorrow)
+    assert len(queue) == 1
+    assert queue[0].has_existing_review is True
+    assert queue[0].is_first_review is True
 
 
 def test_again_rating_keeps_known_flags_intact_and_undo_reverts_db():

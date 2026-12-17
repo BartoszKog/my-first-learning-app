@@ -29,8 +29,8 @@ from learning_app.ui.route_paths import (
     REVIEW_SETS_ROUTE,
     SET_EDIT_ROUTE,
     SET_LEARN_ROUTE,
-    SET_SETTINGS_ROUTE,
     SET_LEARN_SESSION_ROUTE,
+    SET_SETTINGS_ROUTE,
     SETTINGS_ROUTE,
 )
 from learning_app.ui.screens.info_control import InfoControl
@@ -135,13 +135,20 @@ def _build_review_session_controls(page: ft.Page, params: dict[str, str]) -> lis
     file_name = params.get("file") or None
     if file_name and not _set_csv_exists(file_name):
         return None
-    ignore_daily_cap = (params.get("extra") or "").strip().lower() in {"1", "true", "yes"}
+    raw_extra = (params.get("extra") or "").strip().lower()
+    if raw_extra in {"due", "new", "all"}:
+        extra_mode: str | None = raw_extra
+    elif raw_extra in {"1", "true", "yes"}:
+        extra_mode = "all"
+    else:
+        extra_mode = None
     return [
         ReviewSessionControl(
             page,
             width=_content_width(page),
             file_name=file_name,
-            ignore_daily_cap=ignore_daily_cap,
+            ignore_daily_cap=(extra_mode is not None),
+            extra_mode=extra_mode,
         )
     ]
 

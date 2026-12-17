@@ -16,15 +16,19 @@ from learning_app.data.review_service import (
     ReviewQueueItem,
     ReviewUndoToken,
     build_review_queue,
+    extra_due_batch_size,
+    extra_new_batch_size,
     get_review_dashboard_summary,
     record_review_grade,
     undo_review_grade,
 )
 from learning_app.data.set_settings import effective_set_settings
 from learning_app.data.srs import (
+    AGAIN_REQUEUE_OFFSET,
     ReviewRating,
     local_review_day,
     preview_intervals,
+    schedule_next,
 )
 from learning_app.tts import TtsError, TtsNetworkError
 from learning_app.ui.app_session import AppSession
@@ -58,8 +62,6 @@ _WORD_FORM_LABELS: tuple[tuple[str, str], ...] = (
     ("adverb", "Adverb"),
 )
 
-_REQUEUE_OFFSET = 3
-
 # Matches the height of top_bar + progress_label + progress_bar + 3x14px spacing so
 # the card + action/rating block centers relative to the full available screen height
 # instead of only the area below the progress bar. Placed inside the scrollable stage
@@ -88,12 +90,17 @@ class ReviewSessionControl(RoutableScreenMixin, ft.Column):
         *,
         file_name: str | None = None,
         ignore_daily_cap: bool = False,
+        extra_mode: str | None = None,
     ):
         super().__init__()
         self._app_page = page
         self._form_width = width
         self.file_name = file_name
-        self.ignore_daily_cap = bool(ignore_daily_cap)
+        resolved_extra = (extra_mode or "").strip().lower() or None
+        if resolved_extra is None and ignore_daily_cap:
+            resolved_extra = "all"
+        self.extra_mode: str | None = resolved_extra
+        self.ignore_daily_cap = bool(ignore_daily_cap or self.extra_mode is not None)
         self._study_day = local_review_day()
 
         self.expand = True
@@ -110,6 +117,14 @@ class ReviewSessionControl(RoutableScreenMixin, ft.Column):
         self._current_item: ReviewQueueItem | None = None
         self._current_prompt_word: str = ""
         self._last_undo: _SessionUndoState | None = None
+        self.current_card_status_label: str = ""
+        self.tomorrow_forecast_text: ft.Text | None = None
+        self.extra_new_warning_text: ft.Text | None = None
+        self.continue_daily_button: ft.Button | None = None
+        self.review_more_due_button: ft.Control | None = None
+        self.review_more_new_button: ft.Control | None = None
+        self.review_more_button: ft.Control | None = None
+        self.done_button: ft.OutlinedButton | None = None
 
         self.back_button = ft.IconButton(
             icon=ft.Icons.ARROW_BACK,
@@ -227,20 +242,33 @@ class ReviewSessionControl(RoutableScreenMixin, ft.Column):
             self.centered_stage,
         ]
 
-        self._load_session(ignore_daily_cap=self.ignore_daily_cap)
+        self._load_session(
+            ignore_daily_cap=self.ignore_daily_cap,
+            extra_mode=self.extra_mode,
+        )
 
     def _get_page(self):
         if control_is_on_page(self):
             return self.page
         return self._app_page or AppSession.get_page()
 
-    def _load_session(self, *, ignore_daily_cap: bool) -> None:
-        self.ignore_daily_cap = ignore_daily_cap
+    def _load_session(
+        self,
+        *,
+        ignore_daily_cap: bool = False,
+        extra_mode: str | None = None,
+    ) -> None:
+        resolved_extra = (extra_mode or "").strip().lower() or None
+        if resolved_extra is None and ignore_daily_cap:
+            resolved_extra = "all"
+        self.extra_mode = resolved_extra
+        self.ignore_daily_cap = bool(ignore_daily_cap or self.extra_mode is not None)
         self._study_day = local_review_day()
         self.queue = build_review_queue(
             today=self._study_day,
             file_name=self.file_name,
-            ignore_daily_cap=ignore_daily_cap,
+            ignore_daily_cap=self.ignore_daily_cap,
+            extra_mode=self.extra_mode,
         )
         self.initial_count = len(self.queue)
         self.completed_card_ids = set()
@@ -312,11 +340,40 @@ class ReviewSessionControl(RoutableScreenMixin, ft.Column):
 
         self.update_if_mounted()
 
+    def _card_status_meta(self, item: ReviewQueueItem) -> tuple[str, str]:
+        """Return a subtle ``(label, color)`` badge describing the card's queue status."""
+        if item.in_session_requeue:
+            return "Retry", _LABEL_COLOR
+        if item.is_first_review:
+            color = ft.Colors.TEAL_300 if AppTheme.is_dark_mode() else ft.Colors.TEAL_700
+            return "New", color
+        due = item.srs_state.due_date
+        if due is not None and due < self._study_day:
+            days_overdue = (self._study_day - due).days
+            color = ft.Colors.AMBER_300 if AppTheme.is_dark_mode() else ft.Colors.ORANGE_800
+            return f"Overdue · {days_overdue}d", color
+        return "Due", _LABEL_COLOR
+
+    def _card_header_control(self, kind_label: str, item: ReviewQueueItem) -> ft.Text:
+        status_label, status_color = self._card_status_meta(item)
+        self.current_card_status_label = status_label
+        return ft.Text(
+            spans=[
+                ft.TextSpan(f"{kind_label} · ", style=ft.TextStyle(color=_LABEL_COLOR)),
+                ft.TextSpan(
+                    status_label,
+                    style=ft.TextStyle(color=status_color, weight=ft.FontWeight.W_500),
+                ),
+            ],
+            size=12,
+            text_align=ft.TextAlign.CENTER,
+        )
+
     def _build_definition_card(self, item: ReviewQueueItem) -> None:
         settings = effective_set_settings(item.set_file_name)
         inner_width = max(0, self._form_width - 32)
         controls: list[ft.Control] = [
-            ft.Text("Definition", size=12, color=_LABEL_COLOR),
+            self._card_header_control("Definition", item),
             ft.Text(
                 item.definition,
                 theme_style=ft.TextThemeStyle.TITLE_LARGE,
@@ -372,7 +429,7 @@ class ReviewSessionControl(RoutableScreenMixin, ft.Column):
         ]
 
         controls: list[ft.Control] = [
-            ft.Text("Word formation", size=12, color=_LABEL_COLOR),
+            self._card_header_control("Word formation", item),
             ft.Text(
                 self._current_prompt_word or (present_forms[0][2] if present_forms else ""),
                 theme_style=ft.TextThemeStyle.TITLE_LARGE,
@@ -488,7 +545,7 @@ class ReviewSessionControl(RoutableScreenMixin, ft.Column):
             today=self._study_day,
             file_name=self.file_name,
         )
-        more_available = summary.today_queue_count + summary.extra_available_count
+        warning_color = ft.Colors.AMBER_300 if AppTheme.is_dark_mode() else ft.Colors.ORANGE_800
 
         controls: list[ft.Control] = [
             ft.Icon(ft.Icons.CHECK_CIRCLE_OUTLINE, size=56, color=ft.Colors.TEAL),
@@ -523,17 +580,91 @@ class ReviewSessionControl(RoutableScreenMixin, ft.Column):
                 )
             )
 
-        action_buttons: list[ft.Control] = []
-        if more_available > 0:
-            self.review_more_button = ft.Button(
-                content=f"Review more ({more_available} available)",
-                icon=ft.Icons.PLAY_ARROW,
-                on_click=self.on_review_more_click,
+        if summary.total_in_reviews > 0 or summary.due_tomorrow_total > 0:
+            over_cap = summary.due_tomorrow_total > summary.daily_review_limit
+            forecast_msg = (
+                f"Due tomorrow: {summary.due_tomorrow_total} / {summary.daily_review_limit} daily limit"
+                + (" — over cap; extra cards will roll over" if over_cap else "")
+            )
+            self.tomorrow_forecast_text = ft.Text(
+                forecast_msg,
+                size=13,
+                color=warning_color if over_cap else _LABEL_COLOR,
+                text_align=ft.TextAlign.CENTER,
                 width=self._form_width,
             )
-            action_buttons.append(self.review_more_button)
+            controls.append(self.tomorrow_forecast_text)
         else:
-            self.review_more_button = None
+            self.tomorrow_forecast_text = None
+
+        self.continue_daily_button = None
+        self.review_more_due_button = None
+        self.review_more_new_button = None
+        self.review_more_button = None
+        self.extra_new_warning_text = None
+
+        action_buttons: list[ft.Control] = []
+        if summary.today_queue_count > 0:
+            noun = "card" if summary.today_queue_count == 1 else "cards"
+            self.continue_daily_button = ft.Button(
+                content=f"Continue daily review ({summary.today_queue_count} {noun} left)",
+                icon=ft.Icons.PLAY_ARROW,
+                on_click=self.on_continue_daily_click,
+                width=self._form_width,
+            )
+            action_buttons.append(self.continue_daily_button)
+        else:
+            if summary.extra_due_available > 0:
+                due_batch = min(
+                    summary.extra_due_available,
+                    extra_due_batch_size(summary.daily_review_limit),
+                )
+                noun = "card" if due_batch == 1 else "cards"
+                self.review_more_due_button = ft.Button(
+                    content=(
+                        f"Review {due_batch} more due {noun} "
+                        f"({summary.extra_due_available} waiting)"
+                    ),
+                    icon=ft.Icons.PLAY_ARROW,
+                    on_click=self.on_review_more_due_click,
+                    width=self._form_width,
+                )
+                self.review_more_button = self.review_more_due_button
+                action_buttons.append(self.review_more_due_button)
+
+            if summary.extra_new_available > 0:
+                new_batch = min(
+                    summary.extra_new_available,
+                    extra_new_batch_size(summary.daily_new_limit),
+                )
+                noun = "card" if new_batch == 1 else "cards"
+                button_cls = (
+                    ft.OutlinedButton
+                    if self.review_more_due_button is not None
+                    else ft.Button
+                )
+                self.review_more_new_button = button_cls(
+                    content=(
+                        f"Add {new_batch} more new {noun} "
+                        f"({summary.extra_new_available} available)"
+                    ),
+                    icon=ft.Icons.ADD_CIRCLE_OUTLINE,
+                    on_click=self.on_review_more_new_click,
+                    width=self._form_width,
+                )
+                if self.review_more_button is None:
+                    self.review_more_button = self.review_more_new_button
+                action_buttons.append(self.review_more_new_button)
+                if summary.due_tomorrow_total + new_batch > summary.daily_review_limit:
+                    self.extra_new_warning_text = ft.Text(
+                        f"Adding new cards will push tomorrow's queue above your "
+                        f"{summary.daily_review_limit}-card daily limit.",
+                        size=12,
+                        color=warning_color,
+                        text_align=ft.TextAlign.CENTER,
+                        width=self._form_width,
+                    )
+                    action_buttons.append(self.extra_new_warning_text)
 
         self.done_button = ft.OutlinedButton(
             content="Done",
@@ -572,6 +703,7 @@ class ReviewSessionControl(RoutableScreenMixin, ft.Column):
         previous_completed = set(self.completed_card_ids)
         prompt_word = self._current_prompt_word
 
+        expected_transition = schedule_next(item.srs_state, rating, self._study_day)
         token, next_state, requeue = record_review_grade(
             item.card_id,
             rating,
@@ -586,8 +718,15 @@ class ReviewSessionControl(RoutableScreenMixin, ft.Column):
                 srs_state=next_state,
                 is_new_enrollment=False,
                 has_existing_review=True,
+                is_first_review=False,
+                in_session_requeue=True,
             )
-            insert_at = min(len(self.queue), _REQUEUE_OFFSET)
+            offset = (
+                expected_transition.requeue_offset
+                if expected_transition.requeue_offset is not None
+                else AGAIN_REQUEUE_OFFSET
+            )
+            insert_at = min(len(self.queue), offset)
             self.queue.insert(insert_at, updated_item)
         else:
             self.completed_card_ids.add(item.card_id)
@@ -616,8 +755,17 @@ class ReviewSessionControl(RoutableScreenMixin, ft.Column):
         self.revealed = False
         self._render_current_card()
 
+    def on_continue_daily_click(self, e=None) -> None:
+        self._load_session(ignore_daily_cap=False, extra_mode=None)
+
+    def on_review_more_due_click(self, e=None) -> None:
+        self._load_session(ignore_daily_cap=True, extra_mode="due")
+
+    def on_review_more_new_click(self, e=None) -> None:
+        self._load_session(ignore_daily_cap=True, extra_mode="new")
+
     def on_review_more_click(self, e=None) -> None:
-        self._load_session(ignore_daily_cap=True)
+        self._load_session(ignore_daily_cap=True, extra_mode="all")
 
     def on_back_click(self, e=None) -> None:
         page = getattr(e, "page", None) or self._get_page()
@@ -663,6 +811,16 @@ class ReviewSessionControl(RoutableScreenMixin, ft.Column):
         self.show_answer_button.width = metrics.form_width
         self.rating_row.width = metrics.form_width
         self.summary_container.width = metrics.form_width
+        for ctrl in (
+            self.tomorrow_forecast_text,
+            self.extra_new_warning_text,
+            self.continue_daily_button,
+            self.review_more_due_button,
+            self.review_more_new_button,
+            self.done_button,
+        ):
+            if ctrl is not None:
+                ctrl.width = metrics.form_width
         self.update_if_mounted()
 
     def did_mount(self):

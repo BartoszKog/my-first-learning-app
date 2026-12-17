@@ -28,6 +28,9 @@ from learning_app.data.srs import (
     schedule_next,
 )
 
+EXTRA_DUE_BATCH_SIZE = 15
+EXTRA_NEW_BATCH_SIZE = 10
+
 
 @dataclass(frozen=True)
 class ReviewQueueItem:
@@ -49,6 +52,8 @@ class ReviewQueueItem:
     srs_state: SrsState
     is_new_enrollment: bool
     has_existing_review: bool
+    is_first_review: bool = False
+    in_session_requeue: bool = False
 
 
 @dataclass(frozen=True)
@@ -65,6 +70,11 @@ class ReviewDashboardSummary:
     total_excluded: int
     included_sets_count: int
     total_sets_count: int
+    extra_due_available: int = 0
+    extra_new_available: int = 0
+    due_tomorrow_total: int = 0
+    daily_new_limit: int = 15
+    daily_review_limit: int = 50
 
 
 @dataclass(frozen=True)
@@ -154,6 +164,18 @@ def enroll_card_if_known(
     return review
 
 
+def extra_due_batch_size(daily_review_limit: int | None = None) -> int:
+    """Return the maximum number of due cards drawn in one extra review batch."""
+    _, review_limit = _resolve_limits(None, daily_review_limit)
+    return max(1, min(review_limit, EXTRA_DUE_BATCH_SIZE))
+
+
+def extra_new_batch_size(daily_new_limit: int | None = None) -> int:
+    """Return the maximum number of new cards drawn in one extra review batch."""
+    new_limit, _ = _resolve_limits(daily_new_limit, None)
+    return max(1, min(new_limit, EXTRA_NEW_BATCH_SIZE))
+
+
 def _resolve_limits(
     daily_new_limit: int | None,
     daily_review_limit: int | None,
@@ -209,6 +231,7 @@ def get_review_dashboard_summary(
     ensure_db()
     study_day = today if today is not None else local_review_day()
     today_iso = study_day.isoformat()
+    tomorrow_iso = (study_day + timedelta(days=1)).isoformat()
     new_limit, review_limit = _resolve_limits(daily_new_limit, daily_review_limit)
 
     with _session() as session:
@@ -231,6 +254,7 @@ def get_review_dashboard_summary(
         }
 
         due_today_total = 0
+        due_tomorrow_total = 0
         new_known_available = 0
         total_in_reviews = 0
         total_excluded = 0
@@ -245,6 +269,8 @@ def get_review_dashboard_summary(
                     total_in_reviews += 1
                     if review.due_date <= today_iso:
                         due_today_total += 1
+                    if review.due_date <= tomorrow_iso:
+                        due_tomorrow_total += 1
             elif is_card_known(card) and card.set_id in scoped_set_ids:
                 total_in_reviews += 1
                 new_known_available += 1
@@ -261,9 +287,9 @@ def get_review_dashboard_summary(
         max(0, remaining_total_quota - due_capped),
     )
     today_queue_count = due_capped + new_capped
-    extra_available_count = max(
-        0, (due_today_total + new_known_available) - today_queue_count
-    )
+    extra_due_available = max(0, due_today_total - due_capped)
+    extra_new_available = max(0, new_known_available - new_capped)
+    extra_available_count = extra_due_available + extra_new_available
 
     return ReviewDashboardSummary(
         due_today_total=due_today_total,
@@ -276,6 +302,11 @@ def get_review_dashboard_summary(
         total_excluded=total_excluded,
         included_sets_count=included_sets_count,
         total_sets_count=total_sets_count,
+        extra_due_available=extra_due_available,
+        extra_new_available=extra_new_available,
+        due_tomorrow_total=due_tomorrow_total,
+        daily_new_limit=new_limit,
+        daily_review_limit=review_limit,
     )
 
 
@@ -286,12 +317,17 @@ def build_review_queue(
     daily_review_limit: int | None = None,
     file_name: str | None = None,
     ignore_daily_cap: bool = False,
+    extra_mode: str | None = None,
 ) -> list[ReviewQueueItem]:
     """Build the ordered queue of flashcards for a review session."""
     ensure_db()
     study_day = today if today is not None else local_review_day()
     today_iso = study_day.isoformat()
     new_limit, review_limit = _resolve_limits(daily_new_limit, daily_review_limit)
+
+    resolved_extra = (extra_mode or "").strip().lower() or None
+    if resolved_extra is None and ignore_daily_cap:
+        resolved_extra = "all"
 
     with _session() as session:
         scoped_sets = _target_sets(
@@ -327,6 +363,7 @@ def build_review_queue(
                     srs_state=_state_from_review(review),
                     is_new_enrollment=False,
                     has_existing_review=True,
+                    is_first_review=(review.last_reviewed_at is None),
                 )
                 due_entries.append(
                     ((review.due_date, review.interval_days, card.position, card.id), item)
@@ -338,6 +375,7 @@ def build_review_queue(
                     srs_state=SrsState(),
                     is_new_enrollment=True,
                     has_existing_review=False,
+                    is_first_review=True,
                 )
                 new_entries.append(
                     ((learning_set.title.lower(), card.position, card.id), item)
@@ -350,10 +388,16 @@ def build_review_queue(
     due_items = [item for _, item in due_entries]
     new_items = [item for _, item in new_entries]
 
-    if ignore_daily_cap:
-        batch_cap = max(review_limit, 1)
-        combined = due_items + new_items
-        return combined[:batch_cap]
+    if resolved_extra == "due":
+        return due_items[: extra_due_batch_size(review_limit)]
+    if resolved_extra == "new":
+        return new_items[: extra_new_batch_size(new_limit)]
+    if resolved_extra == "all":
+        due_cap = extra_due_batch_size(review_limit)
+        selected_due = due_items[:due_cap]
+        slots_left = max(0, due_cap - len(selected_due))
+        selected_new = new_items[: min(extra_new_batch_size(new_limit), slots_left)]
+        return selected_due + selected_new
 
     remaining_new = max(0, new_limit - new_enrolled_today)
     remaining_total = max(0, review_limit - reviewed_today)
@@ -719,6 +763,7 @@ def _to_queue_item(
     srs_state: SrsState,
     is_new_enrollment: bool,
     has_existing_review: bool,
+    is_first_review: bool = False,
 ) -> ReviewQueueItem:
     return ReviewQueueItem(
         card_id=card.id,
@@ -737,6 +782,7 @@ def _to_queue_item(
         srs_state=srs_state,
         is_new_enrollment=is_new_enrollment,
         has_existing_review=has_existing_review,
+        is_first_review=is_first_review,
     )
 
 

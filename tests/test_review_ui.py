@@ -1,21 +1,31 @@
 """UI, preferences, keyboard shortcut, and routing tests for daily SRS reviews."""
 
+from datetime import timedelta
 from types import SimpleNamespace
 
 import flet as ft
 import pandas as pd
 import pytest
 
-from learning_app.data.app_data import add_new_file, save_set
+from learning_app.data.app_data import add_new_file, load_set, save_set
 from learning_app.data.constants import (
+    CARD_ID_COLUMN,
     CHECKS_COLUMN,
     EXAMPLE_SENTENCE_COLUMN,
     PartsOfSpeech,
     StatsColumns,
     WordDefinitions,
 )
-from learning_app.data.review_service import get_learning_set_include_in_reviews
-from learning_app.data.srs import ReviewRating
+from learning_app.data.review_service import (
+    get_learning_set_include_in_reviews,
+    record_review_grade,
+)
+from learning_app.data.srs import (
+    AGAIN_REQUEUE_OFFSET,
+    HARD_REQUEUE_OFFSET,
+    ReviewRating,
+    local_review_day,
+)
 from learning_app.ui.app_session import AppSession
 from learning_app.ui.components.daily_review_tile import DailyReviewTile
 from learning_app.ui.components.tiles_container import TilesContainer
@@ -289,3 +299,204 @@ def test_review_hub_remove_restore_and_sets_screen():
     sets_screen.on_include_all_click()
     assert "2 of 2 sets included" in sets_screen.subtitle.value
     assert get_learning_set_include_in_reviews("Defs_definitions.csv") is True
+
+
+def test_review_session_hard_requeues_later_than_again_and_shows_status_labels():
+    from learning_app.ui.app_chrome import AppChrome
+
+    today = local_review_day()
+    rows = [
+        {
+            WordDefinitions.DEFINITION.value: f"definition {i}",
+            WordDefinitions.WORD.value: f"word{i}",
+            EXAMPLE_SENTENCE_COLUMN: "",
+            StatsColumns.CORRECT_ANSWERS.value: 2,
+            StatsColumns.GOOD_ANSWER.value: True,
+            StatsColumns.GOOD_ANSWERS_IN_A_ROW.value: True,
+            StatsColumns.WORD_TO_LEARN.value: False,
+            CHECKS_COLUMN: 2,
+        }
+        for i in range(12)
+    ]
+    save_set(pd.DataFrame(rows), "Order_definitions.csv")
+    add_new_file("Order_definitions.csv", "Order", "")
+    frame = load_set("Order_definitions.csv")
+
+    # Card 0: overdue by 2 days (reviewed 3 days ago with 1d interval -> due 2 days ago)
+    overdue_id = str(frame.loc[0, CARD_ID_COLUMN])
+    record_review_grade(
+        overdue_id,
+        ReviewRating.GOOD,
+        today=today - timedelta(days=3),
+        is_new_enrollment=True,
+    )
+    # Card 1: due today (reviewed yesterday with 1d interval -> due today)
+    due_today_id = str(frame.loc[1, CARD_ID_COLUMN])
+    record_review_grade(
+        due_today_id,
+        ReviewRating.GOOD,
+        today=today - timedelta(days=1),
+        is_new_enrollment=True,
+    )
+
+    prev_appbar = AppChrome._appbar
+    prev_bottom = AppChrome._bottom_appbar
+    AppChrome._appbar = ft.AppBar()
+    AppChrome._bottom_appbar = ft.BottomAppBar()
+    page = SimpleNamespace(
+        on_keyboard_event=None,
+        update=lambda: None,
+        show_dialog=lambda d: None,
+        width=800,
+        height=600,
+        window=SimpleNamespace(width=800, height=600),
+        platform=None,
+        route=REVIEW_SESSION_ROUTE,
+        padding=None,
+        views=[],
+    )
+    AppSession.set_page(page)
+
+    try:
+        session = ReviewSessionControl(page=page, width=360)
+        assert session.initial_count == 12
+
+        # Card 0 is overdue by 2 days
+        assert session._current_item.card_id == overdue_id
+        assert session.current_card_status_label == "Overdue · 2d"
+        session.on_show_answer_click()
+        session.grade_current_card(ReviewRating.GOOD)
+
+        # Card 1 is due today
+        assert session._current_item.card_id == due_today_id
+        assert session.current_card_status_label == "Due"
+        session.on_show_answer_click()
+        session.grade_current_card(ReviewRating.GOOD)
+
+        # Card 2 is new (reps == 0); rate HARD -> requeued later (offset 7)
+        hard_card_id = session._current_item.card_id
+        assert session.current_card_status_label == "New"
+        session.on_show_answer_click()
+        session.grade_current_card(ReviewRating.HARD)
+        assert hard_card_id not in session.completed_card_ids
+        hard_pos = [item.card_id for item in session.queue].index(hard_card_id)
+
+        # Card 3 is new (reps == 0); rate AGAIN -> requeued sooner (offset 3)
+        again_card_id = session._current_item.card_id
+        assert session.current_card_status_label == "New"
+        session.on_show_answer_click()
+        session.grade_current_card(ReviewRating.AGAIN)
+        assert again_card_id not in session.completed_card_ids
+        again_pos = [item.card_id for item in session.queue].index(again_card_id)
+        hard_pos_after = [item.card_id for item in session.queue].index(hard_card_id)
+        assert again_pos == AGAIN_REQUEUE_OFFSET - 1
+        assert hard_pos == HARD_REQUEUE_OFFSET - 1
+        assert again_pos < hard_pos_after
+
+        # Advance until the AGAIN-requeued card appears -> status shows Retry
+        while session._current_item.card_id != again_card_id:
+            session.on_show_answer_click()
+            session.grade_current_card(ReviewRating.GOOD)
+        assert session.current_card_status_label == "Retry"
+    finally:
+        AppChrome._appbar = prev_appbar
+        AppChrome._bottom_appbar = prev_bottom
+
+
+def test_review_hub_and_session_summary_split_extra_buttons_and_tomorrow_warning():
+    from learning_app.ui.app_chrome import AppChrome
+
+    today = local_review_day()
+    yesterday = today - timedelta(days=1)
+    ReviewPreferences.daily_new_limit = 5
+    ReviewPreferences.daily_review_limit = 10
+
+    rows = [
+        {
+            WordDefinitions.DEFINITION.value: f"def {i}",
+            WordDefinitions.WORD.value: f"term{i}",
+            EXAMPLE_SENTENCE_COLUMN: "",
+            StatsColumns.CORRECT_ANSWERS.value: 2,
+            StatsColumns.GOOD_ANSWER.value: True,
+            StatsColumns.GOOD_ANSWERS_IN_A_ROW.value: True,
+            StatsColumns.WORD_TO_LEARN.value: False,
+            CHECKS_COLUMN: 2,
+        }
+        for i in range(25)
+    ]
+    save_set(pd.DataFrame(rows), "CapSplit_definitions.csv")
+    add_new_file("CapSplit_definitions.csv", "CapSplit", "")
+    frame = load_set("CapSplit_definitions.csv")
+
+    # 15 cards enrolled yesterday (all due today), 10 cards remain unenrolled Known
+    for i in range(15):
+        card_id = str(frame.loc[i, CARD_ID_COLUMN])
+        record_review_grade(card_id, ReviewRating.GOOD, today=yesterday, is_new_enrollment=True)
+
+    # Complete 10 cards today with AGAIN then GOOD -> due tomorrow, hitting daily_review_limit=10
+    for i in range(10):
+        card_id = str(frame.loc[i, CARD_ID_COLUMN])
+        record_review_grade(card_id, ReviewRating.AGAIN, today=today, is_new_enrollment=False)
+        record_review_grade(card_id, ReviewRating.GOOD, today=today, is_new_enrollment=False)
+
+    # Now: 5 due cards waiting + 10 new cards waiting; tomorrow has 10 (graded today) + 5 (unreviewed due) = 15 > 10 limit
+    prev_appbar = AppChrome._appbar
+    prev_bottom = AppChrome._bottom_appbar
+    AppChrome._appbar = ft.AppBar()
+    AppChrome._bottom_appbar = ft.BottomAppBar()
+    page = SimpleNamespace(
+        on_keyboard_event=None,
+        update=lambda: None,
+        show_dialog=lambda d: None,
+        width=800,
+        height=600,
+        window=SimpleNamespace(width=800, height=600),
+        platform=None,
+        route=REVIEW_SESSION_ROUTE,
+        padding=None,
+        views=[],
+    )
+    AppSession.set_page(page)
+
+    try:
+        hub = ReviewHubControl(page=page)
+        assert hub.summary_title.value == "Daily goal reached"
+        assert hub.tomorrow_forecast_text.visible is True
+        assert "15 / 10" in hub.tomorrow_forecast_text.value
+        assert "over cap" in hub.tomorrow_forecast_text.value
+        assert hub.review_more_due_button.visible is True
+        assert "5 more due" in hub.review_more_due_button.content
+        assert hub.review_more_new_button.visible is True
+        assert "5 more new" in hub.review_more_new_button.content
+        assert hub.extra_new_warning_text.visible is True
+
+        tile = DailyReviewTile()
+        assert "5 due, 10 new waiting" in tile.subtitle_text.value
+
+        # Session opened with normal cap lands on summary with both split buttons & warning
+        session = ReviewSessionControl(page=page, width=360)
+        assert session.summary_container.visible is True
+        assert session.tomorrow_forecast_text is not None
+        assert "15 / 10" in session.tomorrow_forecast_text.value
+        assert session.review_more_due_button is not None
+        assert session.review_more_new_button is not None
+        assert session.extra_new_warning_text is not None
+
+        # Clicking "Review more due" loads only the 5 due cards
+        session.on_review_more_due_click()
+        assert session.initial_count == 5
+        assert session._current_item is not None
+        assert session._current_item.has_existing_review is True
+
+        # Route factory parses extra="new" and loads only the new batch (capped at daily_new_limit=5)
+        route = get_route(REVIEW_SESSION_ROUTE)
+        controls = route.build_factory(page, {"extra": "new"})
+        assert controls is not None
+        new_session = controls[0]
+        assert new_session.extra_mode == "new"
+        assert new_session.initial_count == 5
+        assert new_session._current_item is not None
+        assert new_session._current_item.is_new_enrollment is True
+    finally:
+        AppChrome._appbar = prev_appbar
+        AppChrome._bottom_appbar = prev_bottom

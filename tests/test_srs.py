@@ -3,7 +3,9 @@
 from datetime import UTC, date, datetime
 
 from learning_app.data.srs import (
+    AGAIN_REQUEUE_OFFSET,
     DEFAULT_EASE_FACTOR,
+    HARD_REQUEUE_OFFSET,
     MIN_EASE_FACTOR,
     ReviewRating,
     SrsState,
@@ -30,6 +32,7 @@ def test_first_review_intervals_and_ease_changes():
 
     again = schedule_next(fresh, ReviewRating.AGAIN, today)
     assert again.requeue_in_session is True
+    assert again.requeue_offset == AGAIN_REQUEUE_OFFSET
     assert again.next_state.interval_days == 1
     assert again.next_state.repetitions == 0
     assert again.next_state.lapses == 1
@@ -37,19 +40,25 @@ def test_first_review_intervals_and_ease_changes():
     assert again.next_state.due_date == date(2026, 12, 17)
 
     hard = schedule_next(fresh, ReviewRating.HARD, today)
-    assert hard.requeue_in_session is False
+    assert hard.requeue_in_session is True
+    assert hard.requeue_offset == HARD_REQUEUE_OFFSET
+    assert hard.requeue_offset > again.requeue_offset
     assert hard.next_state.interval_days == 1
-    assert hard.next_state.repetitions == 1
+    assert hard.next_state.repetitions == 0
+    assert hard.next_state.lapses == 0
     assert hard.next_state.ease_factor == 2.35
+    assert hard.next_state.due_date == date(2026, 12, 17)
 
     good = schedule_next(fresh, ReviewRating.GOOD, today)
     assert good.requeue_in_session is False
+    assert good.requeue_offset is None
     assert good.next_state.interval_days == 1
     assert good.next_state.repetitions == 1
     assert good.next_state.ease_factor == DEFAULT_EASE_FACTOR
 
     easy = schedule_next(fresh, ReviewRating.EASY, today)
     assert easy.requeue_in_session is False
+    assert easy.requeue_offset is None
     assert easy.next_state.interval_days == 4
     assert easy.next_state.repetitions == 1
     assert easy.next_state.ease_factor == 2.65
@@ -59,7 +68,10 @@ def test_first_review_intervals_and_ease_changes():
 def test_subsequent_reviews_keep_monotonic_intervals_and_clamp_ease():
     today = date(2026, 12, 16)
     second = SrsState(interval_days=1, ease_factor=2.5, repetitions=1)
-    assert schedule_next(second, ReviewRating.HARD, today).next_state.interval_days == 3
+    second_hard = schedule_next(second, ReviewRating.HARD, today)
+    assert second_hard.requeue_in_session is False
+    assert second_hard.requeue_offset is None
+    assert second_hard.next_state.interval_days == 3
     assert schedule_next(second, ReviewRating.GOOD, today).next_state.interval_days == 6
     assert schedule_next(second, ReviewRating.EASY, today).next_state.interval_days == 8
 
@@ -69,6 +81,7 @@ def test_subsequent_reviews_keep_monotonic_intervals_and_clamp_ease():
     easy = schedule_next(mature, ReviewRating.EASY, today)
     again = schedule_next(mature, ReviewRating.AGAIN, today)
 
+    assert hard.requeue_in_session is False
     assert hard.next_state.interval_days <= good.next_state.interval_days < easy.next_state.interval_days
     assert hard.next_state.ease_factor == MIN_EASE_FACTOR
     assert again.next_state.ease_factor == MIN_EASE_FACTOR
@@ -87,7 +100,18 @@ def test_format_interval_and_previews():
     previews = preview_intervals(SrsState(), date(2026, 12, 16))
     assert previews == {
         ReviewRating.AGAIN: "Soon",
-        ReviewRating.HARD: "1d",
+        ReviewRating.HARD: "Later",
         ReviewRating.GOOD: "1d",
         ReviewRating.EASY: "4d",
+    }
+
+    second_previews = preview_intervals(
+        SrsState(interval_days=1, ease_factor=2.5, repetitions=1),
+        date(2026, 12, 16),
+    )
+    assert second_previews == {
+        ReviewRating.AGAIN: "Soon",
+        ReviewRating.HARD: "3d",
+        ReviewRating.GOOD: "6d",
+        ReviewRating.EASY: "8d",
     }

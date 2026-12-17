@@ -61,10 +61,13 @@ class DailyReviewTile(ft.Card):
             breakdown = " · ".join(parts)
             return f"Tap to start flashcards ({breakdown})" if breakdown else "Tap to start flashcards"
         if s.extra_available_count > 0:
-            return (
-                f"Daily goal reached ({s.reviewed_today} done) · "
-                f"{s.extra_available_count} more available"
-            )
+            extra_parts: list[str] = []
+            if s.extra_due_available > 0:
+                extra_parts.append(f"{s.extra_due_available} due")
+            if s.extra_new_available > 0:
+                extra_parts.append(f"{s.extra_new_available} new")
+            detail = ", ".join(extra_parts) if extra_parts else f"{s.extra_available_count} more"
+            return f"Daily goal reached ({s.reviewed_today} done) · {detail} waiting"
         if s.total_in_reviews > 0:
             return "All caught up for today"
         return "Mark words as Known to start daily flashcards"

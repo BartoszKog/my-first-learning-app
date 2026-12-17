@@ -14,6 +14,8 @@ from enum import IntEnum
 DEFAULT_EASE_FACTOR = 2.5
 MIN_EASE_FACTOR = 1.3
 DEFAULT_DAY_START_HOUR = 4
+AGAIN_REQUEUE_OFFSET = 3
+HARD_REQUEUE_OFFSET = 7
 
 
 class ReviewRating(IntEnum):
@@ -42,6 +44,7 @@ class SrsTransition:
 
     next_state: SrsState
     requeue_in_session: bool
+    requeue_offset: int | None = None
 
 
 def local_review_day(
@@ -78,6 +81,22 @@ def schedule_next(
                 due_date=today + timedelta(days=next_interval),
             ),
             requeue_in_session=True,
+            requeue_offset=AGAIN_REQUEUE_OFFSET,
+        )
+
+    if rating is ReviewRating.HARD and reps == 0:
+        next_ef = max(MIN_EASE_FACTOR, round(ef - 0.15, 4))
+        next_interval = 1
+        return SrsTransition(
+            next_state=SrsState(
+                interval_days=next_interval,
+                ease_factor=next_ef,
+                repetitions=0,
+                lapses=lapses,
+                due_date=today + timedelta(days=next_interval),
+            ),
+            requeue_in_session=True,
+            requeue_offset=HARD_REQUEUE_OFFSET,
         )
 
     hard_interval = _hard_interval(reps, interval)
@@ -103,6 +122,7 @@ def schedule_next(
             due_date=today + timedelta(days=next_interval),
         ),
         requeue_in_session=False,
+        requeue_offset=None,
     )
 
 
@@ -155,6 +175,8 @@ def preview_intervals(state: SrsState, today: date) -> dict[ReviewRating, str]:
         transition = schedule_next(state, rating, today)
         if rating is ReviewRating.AGAIN:
             previews[rating] = "Soon"
+        elif rating is ReviewRating.HARD and transition.requeue_in_session:
+            previews[rating] = "Later"
         else:
             previews[rating] = format_interval(transition.next_state.interval_days)
     return previews

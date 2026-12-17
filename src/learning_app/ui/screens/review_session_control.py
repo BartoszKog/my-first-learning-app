@@ -41,6 +41,7 @@ from learning_app.ui.keyboard_shortcuts import (
 )
 from learning_app.ui.layout_host import control_is_on_page
 from learning_app.ui.layout_metrics import LayoutMetrics
+from learning_app.ui.layout_tokens import REVIEW_CARD_MIN_HEIGHT_RATIO
 from learning_app.ui.navigation import go_back
 from learning_app.ui.routable_screen import RoutableScreenMixin
 
@@ -145,8 +146,11 @@ class ReviewSessionControl(RoutableScreenMixin, ft.Column):
             bgcolor=ft.Colors.BLUE_GREY_800,
         )
 
+        initial_metrics = self.resolve_layout_metrics()
         self.card_body = ft.Column(
             spacing=12,
+            tight=True,
+            alignment=ft.MainAxisAlignment.CENTER,
             horizontal_alignment=ft.CrossAxisAlignment.CENTER,
             width=max(0, width - 32),
         )
@@ -155,7 +159,9 @@ class ReviewSessionControl(RoutableScreenMixin, ft.Column):
             padding=16,
             border_radius=10,
             border=ft.Border.all(1.5, ft.Colors.TEAL_700),
+            alignment=ft.Alignment.CENTER,
             width=width,
+            min_height=initial_metrics.viewport_height * REVIEW_CARD_MIN_HEIGHT_RATIO,
         )
 
         self.show_answer_button = ft.Button(
@@ -652,6 +658,7 @@ class ReviewSessionControl(RoutableScreenMixin, ft.Column):
         self.stage_balance.width = metrics.form_width
         self.card_stage.width = metrics.form_width
         self.card_container.width = metrics.form_width
+        self.card_container.min_height = metrics.viewport_height * REVIEW_CARD_MIN_HEIGHT_RATIO
         self.card_body.width = inner_width
         self.show_answer_button.width = metrics.form_width
         self.rating_row.width = metrics.form_width

@@ -212,6 +212,15 @@ def test_review_session_flow_requeue_undo_and_keyboard():
             session.rating_row,
             session.summary_container,
         ]
+        assert session.card_container.min_height == pytest.approx(600 * 0.3)
+        assert session.card_container.height is None
+        assert session.card_container.alignment == ft.Alignment.CENTER
+
+        # Resizing viewport updates card min_height dynamically while keeping height unbounded
+        page.height = 900
+        session.apply_layout()
+        assert session.card_container.min_height == pytest.approx(900 * 0.3)
+        assert session.card_container.height is None
         assert session.revealed is False
         assert session.show_answer_button.visible is True
         assert session.rating_row.visible is False

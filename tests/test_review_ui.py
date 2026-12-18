@@ -36,11 +36,13 @@ from learning_app.ui.review_preferences import (
     ReviewPreferences,
 )
 from learning_app.ui.route_paths import (
+    REVIEW_CARDS_ROUTE,
     REVIEW_ROUTE,
     REVIEW_SESSION_ROUTE,
     REVIEW_SETS_ROUTE,
 )
 from learning_app.ui.route_registry import DEEP_ROUTES, DRAWER_ROUTES, get_route
+from learning_app.ui.screens.review_cards_control import ReviewCardsControl
 from learning_app.ui.screens.review_hub_control import ReviewHubControl
 from learning_app.ui.screens.review_session_control import ReviewSessionControl
 from learning_app.ui.screens.review_sets_control import ReviewSetsControl
@@ -139,9 +141,11 @@ async def test_review_preferences_load_clamp_and_save(monkeypatch):
 def test_routes_registered_in_drawer_and_deep_stack():
     assert REVIEW_ROUTE in DRAWER_ROUTES
     assert REVIEW_SETS_ROUTE in DEEP_ROUTES
+    assert REVIEW_CARDS_ROUTE in DEEP_ROUTES
     assert REVIEW_SESSION_ROUTE in DEEP_ROUTES
     assert get_route(REVIEW_ROUTE).drawer_label == "Daily reviews"
     assert get_route(REVIEW_SETS_ROUTE).fallback_path == REVIEW_ROUTE
+    assert get_route(REVIEW_CARDS_ROUTE).fallback_path == REVIEW_ROUTE
 
 
 def test_daily_review_tile_visible_on_home_only():
@@ -274,22 +278,45 @@ def test_review_hub_remove_restore_and_sets_screen():
 
     hub = ReviewHubControl()
     assert "2 cards ready today" in hub.summary_title.value
-    assert len(hub.cards_column.controls) == 2
+    assert "2 in reviews · 0 removed" in hub.cards_summary_text.value
+    assert not hasattr(hub, "cards_column")
+
+    # ReviewCardsControl uses ListView with pinned header and removes/restores cards
+    cards_screen = ReviewCardsControl()
+    assert cards_screen.scroll is None
+    assert isinstance(cards_screen.cards_list_view, ft.ListView)
+    assert cards_screen.cards_list_view.expand is True
+    assert len(cards_screen.cards_list_view.controls) == 2
+    assert cards_screen.subtitle.value == "2 flashcards"
 
     # Remove first card from reviews
-    first_tile = hub.cards_column.controls[0].content
+    first_tile = cards_screen.cards_list_view.controls[0].content
     first_tile.trailing.on_click(SimpleNamespace())
+    assert len(cards_screen.cards_list_view.controls) == 1
+    assert cards_screen.subtitle.value == "1 flashcard"
+
+    hub.refresh_content()
     assert "1 card ready today" in hub.summary_title.value
+    assert "1 in reviews · 1 removed" in hub.cards_summary_text.value
 
     # Switch to Removed filter and restore
-    hub.filter_chips["excluded"].on_select(SimpleNamespace())
-    assert len(hub.cards_column.controls) == 1
-    hub.cards_column.controls[0].content.trailing.on_click(SimpleNamespace())
-    hub.filter_chips["active"].on_select(SimpleNamespace())
-    assert "2 cards ready today" in hub.summary_title.value
+    cards_screen.filter_chips["excluded"].on_select(SimpleNamespace())
+    assert len(cards_screen.cards_list_view.controls) == 1
+    cards_screen.cards_list_view.controls[0].content.trailing.on_click(SimpleNamespace())
+    assert cards_screen.subtitle.value == "0 flashcards"
 
-    # ReviewSetsControl toggles all sets off and back on
+    cards_screen.filter_chips["active"].on_select(SimpleNamespace())
+    assert len(cards_screen.cards_list_view.controls) == 2
+    hub.refresh_content()
+    assert "2 cards ready today" in hub.summary_title.value
+    assert "2 in reviews · 0 removed" in hub.cards_summary_text.value
+
+    # ReviewSetsControl uses ListView with pinned header and toggles all sets off and back on
     sets_screen = ReviewSetsControl()
+    assert sets_screen.scroll is None
+    assert isinstance(sets_screen.sets_list_view, ft.ListView)
+    assert sets_screen.sets_list_view.expand is True
+    assert len(sets_screen.sets_list_view.controls) == 2
     assert "2 of 2 sets included" in sets_screen.subtitle.value
     sets_screen.on_exclude_all_click()
     assert "0 of 2 sets included" in sets_screen.subtitle.value
@@ -299,6 +326,67 @@ def test_review_hub_remove_restore_and_sets_screen():
     sets_screen.on_include_all_click()
     assert "2 of 2 sets included" in sets_screen.subtitle.value
     assert get_learning_set_include_in_reviews("Defs_definitions.csv") is True
+
+
+def test_review_cards_pagination_in_memory_search_and_in_place_removal(monkeypatch):
+    from learning_app.ui.screens import review_cards_control as cards_mod
+
+    rows = [
+        {
+            WordDefinitions.DEFINITION.value: f"definition {i:02d}",
+            WordDefinitions.WORD.value: f"alpha{i:02d}" if i < 60 else f"special{i:02d}",
+            EXAMPLE_SENTENCE_COLUMN: "",
+            StatsColumns.CORRECT_ANSWERS.value: 2,
+            StatsColumns.GOOD_ANSWER.value: True,
+            StatsColumns.GOOD_ANSWERS_IN_A_ROW.value: True,
+            StatsColumns.WORD_TO_LEARN.value: False,
+            CHECKS_COLUMN: 2,
+        }
+        for i in range(65)
+    ]
+    save_set(pd.DataFrame(rows), "Large_definitions.csv")
+    add_new_file("Large_definitions.csv", "Large", "")
+    AppSession.set_page(SimpleNamespace(update=lambda: None))
+
+    real_list_review_cards = cards_mod.list_review_cards
+    query_calls = 0
+
+    def counting_list_review_cards(*args, **kwargs):
+        nonlocal query_calls
+        query_calls += 1
+        return real_list_review_cards(*args, **kwargs)
+
+    monkeypatch.setattr(cards_mod, "list_review_cards", counting_list_review_cards)
+
+    screen = ReviewCardsControl()
+    assert query_calls == 1
+    assert screen.subtitle.value == "65 flashcards"
+    # 50 cards + Show more button
+    assert len(screen.cards_list_view.controls) == 51
+    assert screen.show_more_button is not None
+    assert "15 cards remaining" in screen.show_more_button.content
+
+    # Clicking Show more appends remaining cards without rebuilding earlier tiles or hitting DB
+    first_card_control = screen.cards_list_view.controls[0]
+    screen.on_show_more_click()
+    assert query_calls == 1
+    assert screen.show_more_button is None
+    assert len(screen.cards_list_view.controls) == 65
+    assert screen.cards_list_view.controls[0] is first_card_control
+
+    # Search filters cached tab list in memory without querying DB again
+    screen.on_search_change(SimpleNamespace(control=SimpleNamespace(value="special")))
+    assert query_calls == 1
+    assert screen.subtitle.value == "5 of 65 matching"
+    assert len(screen.cards_list_view.controls) == 5
+
+    # Removing one matching card updates controls in place without querying DB or rebuilding siblings
+    second_matching_control = screen.cards_list_view.controls[1]
+    screen.cards_list_view.controls[0].content.trailing.on_click(SimpleNamespace())
+    assert query_calls == 1
+    assert screen.subtitle.value == "4 of 64 matching"
+    assert len(screen.cards_list_view.controls) == 4
+    assert screen.cards_list_view.controls[0] is second_matching_control
 
 
 def test_review_session_hard_requeues_later_than_again_and_shows_status_labels():

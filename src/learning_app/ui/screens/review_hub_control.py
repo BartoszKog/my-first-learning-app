@@ -1,16 +1,13 @@
-"""Shell hub screen (/review) for daily SRS flashcard reviews and card management."""
+"""Shell hub screen (/review) for daily SRS flashcard reviews."""
 
 from __future__ import annotations
 
 import flet as ft
 
 from learning_app.data.review_service import (
-    ManagedReviewCard,
     extra_due_batch_size,
     extra_new_batch_size,
     get_review_dashboard_summary,
-    list_review_cards,
-    set_card_review_excluded,
 )
 from learning_app.ui.app_session import AppSession
 from learning_app.ui.app_theme import AppTheme
@@ -18,7 +15,11 @@ from learning_app.ui.layout_host import control_is_on_page
 from learning_app.ui.layout_metrics import LayoutMetrics
 from learning_app.ui.navigation import push_view
 from learning_app.ui.routable_screen import RoutableScreenMixin
-from learning_app.ui.route_paths import REVIEW_SESSION_ROUTE, REVIEW_SETS_ROUTE
+from learning_app.ui.route_paths import (
+    REVIEW_CARDS_ROUTE,
+    REVIEW_SESSION_ROUTE,
+    REVIEW_SETS_ROUTE,
+)
 
 _MUTED_COLOR = ft.Colors.BLUE_GREY_400
 _CARD_PADDING = 14
@@ -31,8 +32,6 @@ class ReviewHubControl(RoutableScreenMixin, ft.Column):
         super().__init__()
         self._app_page = page
         self._content_width = width
-        self.active_filter: str = "active"
-        self.search_query: str = ""
 
         self.expand = True
         self.scroll = ft.ScrollMode.AUTO
@@ -121,48 +120,40 @@ class ReviewHubControl(RoutableScreenMixin, ft.Column):
             width=width,
         )
 
-        self.manage_heading = ft.Text(
-            "Flashcards in reviews",
-            size=18,
-            weight=ft.FontWeight.BOLD,
+        self.cards_summary_text = ft.Text("", size=14)
+        self.manage_cards_button = ft.OutlinedButton(
+            content="Manage cards",
+            icon=ft.Icons.TUNE,
+            on_click=self.on_manage_cards_click,
+        )
+        self.cards_card = ft.Container(
+            content=ft.Row(
+                [
+                    ft.Column(
+                        [
+                            ft.Text("Flashcards in reviews", size=16, weight=ft.FontWeight.BOLD),
+                            self.cards_summary_text,
+                        ],
+                        spacing=2,
+                        expand=True,
+                    ),
+                    self.manage_cards_button,
+                ],
+                alignment=ft.MainAxisAlignment.SPACE_BETWEEN,
+                vertical_alignment=ft.CrossAxisAlignment.CENTER,
+                width=max(0, width - 2 * _CARD_PADDING),
+            ),
+            padding=_CARD_PADDING,
+            border=ft.Border.all(1.5, ft.Colors.BLUE_GREY_700),
+            border_radius=8,
             width=width,
         )
-        self.search_field = ft.TextField(
-            hint_text="Search flashcards or set title...",
-            prefix_icon=ft.Icons.SEARCH,
-            dense=True,
-            on_change=self.on_search_change,
-            width=width,
-        )
-
-        self.filter_chips: dict[str, ft.Chip] = {}
-        for key, label in (
-            ("active", "In reviews"),
-            ("due", "Due today"),
-            ("excluded", "Removed"),
-        ):
-            self.filter_chips[key] = ft.Chip(
-                label=ft.Text(label, size=12),
-                selected=(key == self.active_filter),
-                on_select=self._make_filter_handler(key),
-            )
-        self.filter_row = ft.Row(
-            controls=list(self.filter_chips.values()),
-            wrap=True,
-            spacing=8,
-            width=width,
-        )
-
-        self.cards_column = ft.Column(spacing=8, width=width)
 
         self.controls = [
             ft.Container(height=12),
             self.summary_card,
             self.sets_card,
-            self.manage_heading,
-            self.search_field,
-            self.filter_row,
-            self.cards_column,
+            self.cards_card,
             ft.Container(height=24),
         ]
 
@@ -269,91 +260,10 @@ class ReviewHubControl(RoutableScreenMixin, ft.Column):
         self.sets_summary_text.value = (
             f"{summary.included_sets_count} of {summary.total_sets_count} sets included"
         )
-
-        for key, chip in self.filter_chips.items():
-            chip.selected = key == self.active_filter
-
-        cards = list_review_cards(
-            status=self.active_filter,
-            search=self.search_query,
+        self.cards_summary_text.value = (
+            f"{summary.total_in_reviews} in reviews · {summary.total_excluded} removed"
         )
-        self._render_cards_list(cards)
         self.update_if_mounted()
-
-    def _render_cards_list(self, cards: list[ManagedReviewCard]) -> None:
-        if not cards:
-            empty_msg = {
-                "active": "No flashcards in reviews yet.",
-                "due": "No flashcards due today.",
-                "excluded": "No manually removed flashcards.",
-            }.get(self.active_filter, "No flashcards found.")
-            self.cards_column.controls = [
-                ft.Container(
-                    content=ft.Text(empty_msg, size=14, color=_MUTED_COLOR),
-                    padding=ft.Padding.symmetric(vertical=12),
-                )
-            ]
-            return
-
-        rows: list[ft.Control] = []
-        for card in cards:
-            rows.append(self._build_managed_card_tile(card))
-        self.cards_column.controls = rows
-
-    def _build_managed_card_tile(self, card: ManagedReviewCard) -> ft.Card:
-        status_parts = [card.set_title]
-        if not card.set_included:
-            status_parts.append("Set excluded")
-        if card.excluded:
-            status_parts.append("Removed from reviews")
-        elif not card.is_enrolled:
-            status_parts.append("New (from Known)")
-        else:
-            status_parts.append(f"Due {card.due_date} · {card.interval_days}d")
-
-        subtitle_lines = []
-        if card.secondary_text:
-            subtitle_lines.append(card.secondary_text)
-        subtitle_lines.append(" · ".join(status_parts))
-
-        if card.excluded:
-            action_button = ft.IconButton(
-                icon=ft.Icons.RESTORE,
-                tooltip="Restore to daily reviews",
-                on_click=self._make_toggle_excluded_handler(card.card_id, False),
-            )
-        else:
-            action_button = ft.IconButton(
-                icon=ft.Icons.REMOVE_CIRCLE_OUTLINE,
-                tooltip="Remove from daily reviews",
-                on_click=self._make_toggle_excluded_handler(card.card_id, True),
-            )
-
-        return ft.Card(
-            content=ft.ListTile(
-                title=ft.Text(card.primary_text or "(empty)", weight=ft.FontWeight.W_600),
-                subtitle=ft.Text("\n".join(subtitle_lines), size=12),
-                trailing=action_button,
-                dense=True,
-            ),
-            margin=0,
-        )
-
-    def _make_toggle_excluded_handler(self, card_id: str, excluded: bool):
-        def _handler(_e=None):
-            set_card_review_excluded(card_id, excluded)
-            self.refresh_content()
-        return _handler
-
-    def _make_filter_handler(self, filter_key: str):
-        def _handler(_e=None):
-            self.active_filter = filter_key
-            self.refresh_content()
-        return _handler
-
-    def on_search_change(self, e) -> None:
-        self.search_query = e.control.value or ""
-        self.refresh_content()
 
     def on_start_review_click(self, e=None) -> None:
         page = getattr(e, "page", None) or self._get_page()
@@ -380,6 +290,11 @@ class ReviewHubControl(RoutableScreenMixin, ft.Column):
         if page is not None:
             push_view(page, REVIEW_SETS_ROUTE)
 
+    def on_manage_cards_click(self, e=None) -> None:
+        page = getattr(e, "page", None) or self._get_page()
+        if page is not None:
+            push_view(page, REVIEW_CARDS_ROUTE)
+
     def apply_layout(self, metrics: LayoutMetrics | None = None) -> None:
         metrics = self.resolve_layout_metrics(metrics)
         width = metrics.settings_width
@@ -393,8 +308,6 @@ class ReviewHubControl(RoutableScreenMixin, ft.Column):
         self.extra_new_warning_text.width = inner
         self.sets_card.width = width
         self.sets_card.content.width = inner
-        self.manage_heading.width = width
-        self.search_field.width = width
-        self.filter_row.width = width
-        self.cards_column.width = width
+        self.cards_card.width = width
+        self.cards_card.content.width = inner
         self.update_if_mounted()

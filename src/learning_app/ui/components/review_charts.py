@@ -620,21 +620,36 @@ class MaturityDonutChart(ft.Column):
 
 
 class ActivityHeatmap(ft.Column):
-    """12-week Mon-Sun review consistency grid styled like a calendar heatmap."""
+    """Responsive Mon-Sun review consistency grid (12+ weeks in 3-week steps)."""
 
+    MIN_WEEKS = 12
+    MAX_WEEKS = 36
+    WEEK_STEP = 3
     _DAY_LABEL_WIDTH = 24.0
     _GAP = 3.0
+    _TARGET_CELL_SIZE = 16.0
 
     def __init__(self, days: tuple[HeatmapDay, ...] = (), *, width: float = 312):
         super().__init__()
         self._days = tuple(days)
         self._chart_width = max(140.0, float(width))
+        self.visible_weeks: int = self.weeks_for_width(self._chart_width)
         self.spacing = 6
         self.tight = True
         self.width = self._chart_width
         self._body = ft.Container(width=self._chart_width)
         self.controls = [self._body]
         self._rebuild()
+
+    @classmethod
+    def weeks_for_width(cls, width: float) -> int:
+        """Return visible heatmap weeks (12 + 3*k) that fit comfortably in ``width``."""
+        available = max(0.0, float(width) - cls._DAY_LABEL_WIDTH - 4.0)
+        max_fitting = int((available + cls._GAP) // (cls._TARGET_CELL_SIZE + cls._GAP))
+        if max_fitting <= cls.MIN_WEEKS:
+            return cls.MIN_WEEKS
+        extra_steps = (max_fitting - cls.MIN_WEEKS) // cls.WEEK_STEP
+        return min(cls.MAX_WEEKS, cls.MIN_WEEKS + extra_steps * cls.WEEK_STEP)
 
     def set_data(self, days: tuple[HeatmapDay, ...]) -> None:
         self._days = tuple(days)
@@ -668,6 +683,7 @@ class ActivityHeatmap(ft.Column):
     def _rebuild(self) -> None:
         colors = _palette()
         if not self._days:
+            self.visible_weeks = self.weeks_for_width(self._chart_width)
             self._body.content = ft.Text(
                 "No review activity recorded yet.",
                 size=12,
@@ -675,14 +691,20 @@ class ActivityHeatmap(ft.Column):
             )
             return
 
-        first_day = self._days[0].day
-        grid_monday = first_day - timedelta(days=first_day.weekday())
+        data_first_day = self._days[0].day
+        data_first_monday = data_first_day - timedelta(days=data_first_day.weekday())
         last_day = self._days[-1].day
-        num_weeks = ((last_day - grid_monday).days // 7) + 1
-        max_count = max((d.count for d in self._days), default=0)
+        last_week_monday = last_day - timedelta(days=last_day.weekday())
+        available_weeks = ((last_week_monday - data_first_monday).days // 7) + 1
+        num_weeks = max(1, min(self.weeks_for_width(self._chart_width), available_weeks))
+        self.visible_weeks = num_weeks
+
+        grid_monday = last_week_monday - timedelta(weeks=num_weeks - 1)
+        visible_days = [d for d in self._days if d.day >= grid_monday]
+        max_count = max((d.count for d in visible_days), default=0)
 
         cell_by_coord: dict[tuple[int, int], HeatmapDay] = {}
-        for item in self._days:
+        for item in visible_days:
             week_idx = (item.day - grid_monday).days // 7
             row_idx = item.day.weekday()
             cell_by_coord[(week_idx, row_idx)] = item
@@ -691,7 +713,7 @@ class ActivityHeatmap(ft.Column):
         cell_size = max(
             8.0,
             min(
-                16.0,
+                self._TARGET_CELL_SIZE,
                 (available_for_cells - max(0, num_weeks - 1) * self._GAP) / max(num_weeks, 1),
             ),
         )
@@ -709,29 +731,38 @@ class ActivityHeatmap(ft.Column):
             colors["heat_4"],
         )
 
-        # Month headers aligned to week columns
-        month_row_controls: list[ft.Control] = [ft.Container(width=self._DAY_LABEL_WIDTH)]
+        # Month headers positioned on a Stack so 3-letter names never clip inside a 16px column
+        month_layers: list[ft.Control] = []
         last_month: int | None = None
         last_label_week = -3
+        col_step = cell_size + self._GAP
         for w in range(num_weeks):
             week_mid = grid_monday + timedelta(days=w * 7 + 3)
             show_label = (week_mid.month != last_month) and (w - last_label_week >= 2)
             if week_mid.month != last_month:
                 last_month = week_mid.month
-            label = week_mid.strftime("%b") if show_label else ""
             if show_label:
                 last_label_week = w
-            month_row_controls.append(
-                ft.Container(
-                    width=cell_size,
-                    content=ft.Text(label, size=9, color=colors["muted"], no_wrap=True),
-                    clip_behavior=ft.ClipBehavior.NONE,
+                month_layers.append(
+                    ft.Container(
+                        left=self._DAY_LABEL_WIDTH + self._GAP + w * col_step,
+                        top=0,
+                        content=ft.Text(
+                            week_mid.strftime("%b"),
+                            size=9,
+                            color=colors["muted"],
+                            no_wrap=True,
+                        ),
+                    )
                 )
-            )
 
         day_labels = ("Mon", "", "Wed", "", "Fri", "", "")
         grid_rows: list[ft.Control] = [
-            ft.Row(month_row_controls, spacing=self._GAP, vertical_alignment=ft.CrossAxisAlignment.CENTER)
+            ft.Stack(
+                controls=month_layers,
+                width=min(grid_width, self._chart_width),
+                height=13,
+            )
         ]
 
         for row_idx in range(7):

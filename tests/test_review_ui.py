@@ -28,7 +28,10 @@ from learning_app.data.srs import (
 )
 from learning_app.ui.app_session import AppSession
 from learning_app.ui.components.daily_review_tile import DailyReviewTile
-from learning_app.ui.components.review_charts import WeeklyReviewBarChart
+from learning_app.ui.components.review_charts import (
+    ActivityHeatmap,
+    WeeklyReviewBarChart,
+)
 from learning_app.ui.components.tiles_container import TilesContainer
 from learning_app.ui.keyboard_shortcuts import reset_ctrl_enter_actions_for_tests
 from learning_app.ui.review_preferences import (
@@ -674,4 +677,43 @@ def test_review_hub_progress_card_mode_toggle_and_stats_screen(monkeypatch):
     heatmap_first_cell = stats_screen.heatmap_chart._body.content.content.controls[1].controls[1]
     assert heatmap_first_cell.width <= 16.0
     assert heatmap_first_cell.height <= 16.0
+
+    # Consistency heatmap scales in 3-week steps (12, 15, 18, ..., 36) as width changes
+    assert ActivityHeatmap.weeks_for_width(260) == 12
+    assert ActivityHeatmap.weeks_for_width(315) == 15
+    assert ActivityHeatmap.weeks_for_width(375) == 18
+    assert ActivityHeatmap.weeks_for_width(612) == 30
+
+    assert stats_screen.heatmap_chart.visible_weeks == 30
+    assert stats_screen.consistency_title.value == "Consistency (30 weeks)"
+    # Row 1 (Monday) has 1 day-label container + 30 week cells
+    assert len(stats_screen.heatmap_chart._body.content.content.controls[1].controls) == 31
+
+    narrow = LayoutMetrics(
+        viewport_width=390,
+        viewport_height=844,
+        body_width=339,
+        form_width=323,
+        settings_width=312,
+        content_height=760,
+        breakpoint="compact",
+    )
+    stats_screen.apply_layout(narrow)
+    assert stats_screen.heatmap_chart.visible_weeks == 12
+    assert stats_screen.consistency_title.value == "Consistency (12 weeks)"
+    assert len(stats_screen.heatmap_chart._body.content.content.controls[1].controls) == 13
+
+    medium = LayoutMetrics(
+        viewport_width=520,
+        viewport_height=800,
+        body_width=452,
+        form_width=430,
+        settings_width=416,
+        content_height=720,
+        breakpoint="compact",
+    )
+    stats_screen.apply_layout(medium)
+    assert stats_screen.heatmap_chart.visible_weeks == 18
+    assert stats_screen.consistency_title.value == "Consistency (18 weeks)"
+    assert len(stats_screen.heatmap_chart._body.content.content.controls[1].controls) == 19
 

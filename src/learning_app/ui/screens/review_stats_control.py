@@ -22,12 +22,17 @@ _MUTED_COLOR = ft.Colors.BLUE_GREY_400
 _CARD_PADDING = 14
 
 
-def _section_card(title: str, content: ft.Control, width: float) -> ft.Container:
+def _section_card(title: str | ft.Text, content: ft.Control, width: float) -> ft.Container:
     inner = max(0, width - 2 * _CARD_PADDING)
+    heading = (
+        title
+        if isinstance(title, ft.Text)
+        else ft.Text(title, size=16, weight=ft.FontWeight.BOLD)
+    )
     return ft.Container(
         content=ft.Column(
             [
-                ft.Text(title, size=16, weight=ft.FontWeight.BOLD),
+                heading,
                 content,
             ],
             spacing=10,
@@ -108,8 +113,13 @@ class ReviewStatsControl(RoutableScreenMixin, ft.Column):
             width=inner,
         )
         self.heatmap_chart = ActivityHeatmap(width=inner)
+        self.consistency_title = ft.Text(
+            f"Consistency ({self.heatmap_chart.visible_weeks} weeks)",
+            size=16,
+            weight=ft.FontWeight.BOLD,
+        )
         self.consistency_card = _section_card(
-            "Consistency (12 weeks)",
+            self.consistency_title,
             ft.Column(
                 [self.consistency_tiles_row, self.heatmap_chart],
                 spacing=12,
@@ -155,8 +165,11 @@ class ReviewStatsControl(RoutableScreenMixin, ft.Column):
             return self.page
         return self._app_page or AppSession.get_page()
 
+    def _sync_consistency_title(self) -> None:
+        self.consistency_title.value = f"Consistency ({self.heatmap_chart.visible_weeks} weeks)"
+
     def refresh_content(self) -> None:
-        stats = get_review_progress_stats()
+        stats = get_review_progress_stats(heatmap_weeks=ActivityHeatmap.MAX_WEEKS)
         self._last_stats = stats
 
         active_cards = stats.maturity.total_active
@@ -168,6 +181,7 @@ class ReviewStatsControl(RoutableScreenMixin, ft.Column):
         self.active_days_value.value = f"{stats.active_days_30d} / 30"
 
         self.heatmap_chart.set_data(stats.heatmap_days)
+        self._sync_consistency_title()
         self.maturity_chart.set_data(stats.maturity)
         self.retention_chart.set_data(stats.retention_30d)
         self.forecast_chart.set_data(
@@ -196,6 +210,7 @@ class ReviewStatsControl(RoutableScreenMixin, ft.Column):
         self.consistency_tiles_row.width = inner
         self.consistency_card.content.controls[1].width = inner
         self.heatmap_chart.set_width(inner)
+        self._sync_consistency_title()
         self.maturity_chart.set_width(inner)
         self.retention_chart.set_width(inner)
         self.forecast_chart.set_width(inner)

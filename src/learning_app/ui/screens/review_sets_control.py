@@ -29,7 +29,6 @@ class ReviewSetsControl(RoutableScreenMixin, ft.Column):
         self._ctrl_b_registered = False
 
         self.expand = True
-        self.scroll = ft.ScrollMode.AUTO
         self.alignment = ft.MainAxisAlignment.START
         self.horizontal_alignment = ft.CrossAxisAlignment.CENTER
         self.spacing = 12
@@ -68,14 +67,22 @@ class ReviewSetsControl(RoutableScreenMixin, ft.Column):
             width=width,
         )
 
-        self.sets_column = ft.Column(spacing=8, width=width)
+        self.sets_list_view = ft.ListView(
+            expand=True,
+            spacing=8,
+            padding=ft.Padding.only(bottom=24),
+        )
+        self.list_container = ft.Container(
+            content=self.sets_list_view,
+            width=width,
+            expand=True,
+        )
         self.set_switches: dict[str, ft.Switch] = {}
 
         self.controls = [
             self.top_bar,
             self.bulk_actions_row,
-            self.sets_column,
-            ft.Container(height=24),
+            self.list_container,
         ]
 
         self.refresh_content()
@@ -92,7 +99,7 @@ class ReviewSetsControl(RoutableScreenMixin, ft.Column):
         self.set_switches.clear()
 
         if not statuses:
-            self.sets_column.controls = [
+            self.sets_list_view.controls = [
                 ft.Text("No learning sets yet.", size=14, color=_MUTED_COLOR)
             ]
             self.update_if_mounted()
@@ -101,7 +108,7 @@ class ReviewSetsControl(RoutableScreenMixin, ft.Column):
         cards: list[ft.Control] = []
         for item in statuses:
             cards.append(self._build_set_card(item))
-        self.sets_column.controls = cards
+        self.sets_list_view.controls = cards
         self.update_if_mounted()
 
     def _build_set_card(self, item: SetReviewStatus) -> ft.Card:
@@ -160,7 +167,7 @@ class ReviewSetsControl(RoutableScreenMixin, ft.Column):
         self._form_width = metrics.form_width
         self.top_bar.width = metrics.form_width
         self.bulk_actions_row.width = metrics.form_width
-        self.sets_column.width = metrics.form_width
+        self.list_container.width = metrics.form_width
         self.update_if_mounted()
 
     def did_mount(self):

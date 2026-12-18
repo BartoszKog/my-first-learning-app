@@ -15,6 +15,7 @@ Attributes:
     SET_LEARN_ROUTE: Deep learn-mode entry for a set.
     SET_LEARN_SESSION_ROUTE: Deep active learn session for a set.
     REVIEW_SETS_ROUTE: Deep selector for which sets participate in daily reviews.
+    REVIEW_CARDS_ROUTE: Deep manager for searching, filtering, and excluding flashcards.
     REVIEW_SESSION_ROUTE: Deep active SRS flashcard review session.
 """
 
@@ -29,4 +30,5 @@ SET_SETTINGS_ROUTE = "/set/settings"
 SET_LEARN_ROUTE = "/set/learn"
 SET_LEARN_SESSION_ROUTE = "/set/learn/session"
 REVIEW_SETS_ROUTE = "/review/sets"
+REVIEW_CARDS_ROUTE = "/review/cards"
 REVIEW_SESSION_ROUTE = "/review/session"

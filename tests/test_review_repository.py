@@ -30,6 +30,7 @@ from learning_app.data.review_service import (
     build_review_queue,
     get_learning_set_include_in_reviews,
     get_review_dashboard_summary,
+    get_review_progress_stats,
     list_review_cards,
     list_sets_review_status,
     record_review_grade,
@@ -434,3 +435,149 @@ def test_migration_adds_include_in_reviews_to_legacy_db():
         row = session.get(LearningSet, "legacy-1")
         assert row is not None
         assert row.include_in_reviews is True
+
+
+def test_review_progress_stats_weekly_bars_ratings_vs_type_and_tomorrow():
+    today = date(2026, 12, 18)
+    day_minus_2 = today - timedelta(days=2)
+    day_minus_1 = today - timedelta(days=1)
+
+    rows = [_definition_row(f"word{i}", f"def{i}", known=True) for i in range(4)]
+    frame = _create_definitions_set("Progress_definitions.csv", "Progress", rows)
+    c0, c1, c2, _c3 = [str(frame.loc[i, CARD_ID_COLUMN]) for i in range(4)]
+
+    # 2 days ago: c0 new -> GOOD (1d interval -> due yesterday)
+    record_review_grade(c0, ReviewRating.GOOD, today=day_minus_2, is_new_enrollment=True)
+    # Yesterday: c0 reviewed -> GOOD (6d interval -> due in 5d); c1 new -> GOOD (1d -> due today)
+    record_review_grade(c0, ReviewRating.GOOD, today=day_minus_1, is_new_enrollment=False)
+    record_review_grade(c1, ReviewRating.GOOD, today=day_minus_1, is_new_enrollment=True)
+    # Today: c1 reviewed -> AGAIN then HARD (2 ratings, 1 unique review card -> due tomorrow)
+    record_review_grade(c1, ReviewRating.AGAIN, today=today, is_new_enrollment=False)
+    record_review_grade(c1, ReviewRating.HARD, today=today, is_new_enrollment=False)
+    # Today: c2 new -> AGAIN then EASY (2 ratings, 1 unique new card -> due tomorrow/4d)
+    record_review_grade(c2, ReviewRating.AGAIN, today=today, is_new_enrollment=True)
+    record_review_grade(c2, ReviewRating.EASY, today=today, is_new_enrollment=False)
+    # c3 stays unenrolled Known (counts as new maturity, not due tomorrow)
+
+    stats = get_review_progress_stats(today=today, daily_review_limit=20)
+    assert len(stats.weekly_bars) == 7  # 5 past + Today + Tomorrow
+    by_day = {pt.day: pt for pt in stats.weekly_bars}
+
+    assert by_day[today].is_today is True
+    assert by_day[today].again_count == 2
+    assert by_day[today].hard_count == 1
+    assert by_day[today].easy_count == 1
+    assert by_day[today].ratings_total == 4
+    # Unique cards today: c2 is new, c1 is review
+    assert by_day[today].new_cards == 1
+    assert by_day[today].review_cards == 1
+    assert by_day[today].cards_total == 2
+
+    assert by_day[day_minus_1].new_cards == 1
+    assert by_day[day_minus_1].review_cards == 1
+    assert by_day[day_minus_1].good_count == 2
+
+    tomorrow_bar = stats.weekly_bars[-1]
+    assert tomorrow_bar.is_tomorrow is True
+    assert tomorrow_bar.day == today + timedelta(days=1)
+    # c1 has 1d interval -> due tomorrow; c2 got AGAIN (reps=0) then EASY (4d); c0 due in 5d
+    assert tomorrow_bar.due_forecast == 1
+
+    # Streak covers day_minus_2, day_minus_1, today
+    assert stats.current_streak == 3
+    assert stats.longest_streak == 3
+    assert stats.active_days_30d == 3
+
+    # Retention over 30d: 7 total logs (2 AGAIN, 1 HARD, 3 GOOD, 1 EASY) -> 5/7
+    assert stats.retention_30d.total_reviews == 7
+    assert stats.retention_30d.again_count == 2
+    assert stats.retention_30d.retention_rate == 5 / 7
+
+
+def test_review_progress_stats_streaks_maturity_and_14_day_forecast():
+    today = date(2026, 12, 18)
+    included = _create_definitions_set(
+        "MatInc_definitions.csv",
+        "MatInc",
+        [_definition_row(f"inc{i}", f"def{i}", known=True) for i in range(5)],
+    )
+    excluded_set = _create_definitions_set(
+        "MatExc_definitions.csv",
+        "MatExc",
+        [_definition_row("exc0", "def0", known=True)],
+    )
+    set_learning_set_include_in_reviews("MatExc_definitions.csv", False)
+
+    _c_new, c_young, c_mature, c_overdue, c_removed = [
+        str(included.loc[i, CARD_ID_COLUMN]) for i in range(5)
+    ]
+    c_exc_set = str(excluded_set.loc[0, CARD_ID_COLUMN])
+
+    # Remove c_removed manually
+    set_card_review_excluded(c_removed, True, today=today)
+
+    # Create a historical 4-day streak (days -10..-7) and a 2-day streak ending yesterday (-2, -1)
+    # No review today -> current_streak should still be 2 (yesterday keeps streak alive)
+    for offset in (10, 9, 8, 7):
+        record_review_grade(
+            c_mature,
+            ReviewRating.EASY,
+            today=today - timedelta(days=offset),
+            is_new_enrollment=(offset == 10),
+        )
+    record_review_grade(c_young, ReviewRating.GOOD, today=today - timedelta(days=2), is_new_enrollment=True)
+    record_review_grade(c_young, ReviewRating.GOOD, today=today - timedelta(days=1), is_new_enrollment=False)
+    record_review_grade(c_overdue, ReviewRating.GOOD, today=today - timedelta(days=5), is_new_enrollment=True)
+    record_review_grade(c_exc_set, ReviewRating.GOOD, today=today - timedelta(days=1), is_new_enrollment=True)
+
+    # Force exact intervals/due dates to verify maturity buckets and 14-day forecast deterministically
+    with Session(get_engine()) as session:
+        rev_mature = session.get(CardReview, c_mature)
+        rev_mature.interval_days = 25
+        rev_mature.due_date = (today + timedelta(days=10)).isoformat()
+
+        rev_young = session.get(CardReview, c_young)
+        rev_young.interval_days = 6
+        rev_young.due_date = (today + timedelta(days=5)).isoformat()
+
+        rev_overdue = session.get(CardReview, c_overdue)
+        rev_overdue.interval_days = 1
+        rev_overdue.due_date = (today - timedelta(days=4)).isoformat()
+
+        session.add(rev_mature)
+        session.add(rev_young)
+        session.add(rev_overdue)
+        session.commit()
+
+    stats = get_review_progress_stats(today=today, daily_review_limit=15)
+
+    # Yesterday was active, today is not yet active -> current streak = 2, longest = 4
+    assert stats.current_streak == 2
+    assert stats.longest_streak == 4
+    # Active dates: -10,-9,-8,-7,-5,-2,-1 -> 7 active days in last 30d
+    assert stats.active_days_30d == 7
+
+    # Maturity excludes c_removed and c_exc_set: c_new (new), c_young + c_overdue (young), c_mature (mature)
+    assert stats.maturity.new_count == 1
+    assert stats.maturity.young_count == 2
+    assert stats.maturity.mature_count == 1
+    assert stats.maturity.total_active == 4
+
+    # 14-day forecast: day +1 carries overdue c_overdue (1), day +5 has c_young (1), day +10 has c_mature (1)
+    assert len(stats.forecast_days) == 14
+    by_forecast_day = {item.day: item.due_count for item in stats.forecast_days}
+    assert by_forecast_day[today + timedelta(days=1)] == 1
+    assert by_forecast_day[today + timedelta(days=5)] == 1
+    assert by_forecast_day[today + timedelta(days=10)] == 1
+    assert sum(item.due_count for item in stats.forecast_days) == 3
+
+    # Heatmap starts on a Monday and ends on today
+    assert stats.heatmap_days[0].day.weekday() == 0
+    assert stats.heatmap_days[-1].day == today
+
+    # Empty state returns None retention and 0 streaks
+    stats_empty = get_review_progress_stats(today=date(2025, 1, 1))
+    assert stats_empty.current_streak == 0
+    assert stats_empty.longest_streak == 0
+    assert stats_empty.retention_30d.retention_rate is None
+

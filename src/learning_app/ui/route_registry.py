@@ -28,6 +28,7 @@ from learning_app.ui.route_paths import (
     REVIEW_ROUTE,
     REVIEW_SESSION_ROUTE,
     REVIEW_SETS_ROUTE,
+    REVIEW_STATS_ROUTE,
     SET_EDIT_ROUTE,
     SET_LEARN_ROUTE,
     SET_LEARN_SESSION_ROUTE,
@@ -134,6 +135,12 @@ def _build_review_cards_controls(page: ft.Page, _params: dict[str, str]) -> list
     from learning_app.ui.screens.review_cards_control import ReviewCardsControl
 
     return [ReviewCardsControl(page, width=_content_width(page))]
+
+
+def _build_review_stats_controls(page: ft.Page, _params: dict[str, str]) -> list[ft.Control]:
+    from learning_app.ui.screens.review_stats_control import ReviewStatsControl
+
+    return [ReviewStatsControl(page, width=_content_width(page))]
 
 
 def _build_review_session_controls(page: ft.Page, params: dict[str, str]) -> list[ft.Control] | None:
@@ -391,6 +398,15 @@ ROUTE_REGISTRY: tuple[RouteDef, ...] = (
         layout_kind=LayoutKind.DEEP_FORM,
         chrome=None,
         build_factory=_build_review_cards_controls,
+        fallback_path=REVIEW_ROUTE,
+    ),
+    RouteDef(
+        path=REVIEW_STATS_ROUTE,
+        kind=RouteKind.DEEP,
+        body_wrapper=BodyWrapperKind.DEEP,
+        layout_kind=LayoutKind.DEEP_FORM,
+        chrome=None,
+        build_factory=_build_review_stats_controls,
         fallback_path=REVIEW_ROUTE,
     ),
     RouteDef(

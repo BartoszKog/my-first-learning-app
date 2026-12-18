@@ -127,6 +127,88 @@ class SetReviewStatus:
     excluded_count: int
 
 
+MATURE_INTERVAL_DAYS = 21
+
+
+@dataclass(frozen=True)
+class DailyActivityPoint:
+    """One bar in the 7-day progress chart (past days, today, or tomorrow's forecast)."""
+
+    day: date
+    is_today: bool = False
+    is_tomorrow: bool = False
+    again_count: int = 0
+    hard_count: int = 0
+    good_count: int = 0
+    easy_count: int = 0
+    new_cards: int = 0
+    review_cards: int = 0
+    due_forecast: int = 0
+
+    @property
+    def ratings_total(self) -> int:
+        return self.again_count + self.hard_count + self.good_count + self.easy_count
+
+    @property
+    def cards_total(self) -> int:
+        return self.new_cards + self.review_cards
+
+
+@dataclass(frozen=True)
+class CardMaturityStats:
+    """Active flashcard counts grouped by SM-2 interval maturity."""
+
+    new_count: int = 0
+    young_count: int = 0
+    mature_count: int = 0
+    total_active: int = 0
+
+
+@dataclass(frozen=True)
+class HeatmapDay:
+    """One calendar day cell in the consistency heatmap."""
+
+    day: date
+    count: int = 0
+
+
+@dataclass(frozen=True)
+class RetentionStats:
+    """Rating distribution and non-Again retention over a rolling day window."""
+
+    window_days: int
+    again_count: int = 0
+    hard_count: int = 0
+    good_count: int = 0
+    easy_count: int = 0
+    total_reviews: int = 0
+    retention_rate: float | None = None
+
+
+@dataclass(frozen=True)
+class ForecastDay:
+    """Projected due card count for one upcoming study day."""
+
+    day: date
+    due_count: int = 0
+
+
+@dataclass(frozen=True)
+class ReviewProgressStats:
+    """Aggregated SRS progress, consistency, maturity, retention, and forecast stats."""
+
+    study_day: date
+    daily_review_limit: int
+    current_streak: int
+    longest_streak: int
+    active_days_30d: int
+    weekly_bars: tuple[DailyActivityPoint, ...]
+    maturity: CardMaturityStats
+    heatmap_days: tuple[HeatmapDay, ...]
+    retention_30d: RetentionStats
+    forecast_days: tuple[ForecastDay, ...]
+
+
 def is_card_known(card: Card) -> bool:
     """Return whether ``card`` is in the Known (``1/1/0``) learning state."""
     return bool(card.good_answer) and bool(card.good_answers_in_a_row) and (not bool(card.word_to_learn))
@@ -307,6 +389,233 @@ def get_review_dashboard_summary(
         due_tomorrow_total=due_tomorrow_total,
         daily_new_limit=new_limit,
         daily_review_limit=review_limit,
+    )
+
+
+def _parse_iso_date(raw: str | None) -> date | None:
+    if not raw:
+        return None
+    try:
+        return date.fromisoformat(raw)
+    except ValueError:
+        return None
+
+
+def _compute_streaks(active_dates: set[date], study_day: date) -> tuple[int, int]:
+    """Return ``(current_streak, longest_streak)`` from active review dates <= ``study_day``."""
+    eligible = sorted(d for d in active_dates if d <= study_day)
+    if not eligible:
+        return 0, 0
+
+    longest = 1
+    run = 1
+    for idx in range(1, len(eligible)):
+        if (eligible[idx] - eligible[idx - 1]).days == 1:
+            run += 1
+            longest = max(longest, run)
+        else:
+            run = 1
+
+    eligible_set = set(eligible)
+    if study_day in eligible_set:
+        cursor = study_day
+    elif (study_day - timedelta(days=1)) in eligible_set:
+        cursor = study_day - timedelta(days=1)
+    else:
+        return 0, longest
+
+    current = 0
+    while cursor in eligible_set:
+        current += 1
+        cursor -= timedelta(days=1)
+    return current, longest
+
+
+def get_review_progress_stats(
+    *,
+    today: date | None = None,
+    history_days: int = 5,
+    heatmap_weeks: int = 12,
+    forecast_days: int = 14,
+    daily_review_limit: int | None = None,
+    file_name: str | None = None,
+) -> ReviewProgressStats:
+    """Compute progress, consistency, maturity, retention, and forecast stats."""
+    ensure_db()
+    study_day = today if today is not None else local_review_day()
+    history_span = max(1, int(history_days))
+    weeks_span = max(1, int(heatmap_weeks))
+    forecast_span = max(1, int(forecast_days))
+    _, review_limit = _resolve_limits(None, daily_review_limit)
+
+    tomorrow = study_day + timedelta(days=1)
+    tomorrow_iso = tomorrow.isoformat()
+    forecast_end = study_day + timedelta(days=forecast_span)
+    forecast_counts: dict[date, int] = {
+        study_day + timedelta(days=offset): 0
+        for offset in range(1, forecast_span + 1)
+    }
+
+    with _session() as session:
+        scoped_sets = _target_sets(
+            session,
+            file_name=file_name,
+            only_included=(file_name is None),
+        )
+        scoped_set_ids = {s.id for s in scoped_sets}
+
+        cards = list(session.exec(select(Card)).all())
+        reviews_by_card = {
+            r.card_id: r for r in session.exec(select(CardReview)).all()
+        }
+
+        scoped_card_ids: set[str] = set()
+        new_count = 0
+        young_count = 0
+        mature_count = 0
+
+        for card in cards:
+            if card.set_id not in scoped_set_ids:
+                continue
+            scoped_card_ids.add(card.id)
+            review = reviews_by_card.get(card.id)
+            if review is not None and review.excluded:
+                continue
+            if review is not None:
+                interval = int(review.interval_days or 0)
+                if interval <= 0:
+                    new_count += 1
+                elif interval < MATURE_INTERVAL_DAYS:
+                    young_count += 1
+                else:
+                    mature_count += 1
+
+                if review.due_date <= tomorrow_iso:
+                    forecast_counts[tomorrow] += 1
+                else:
+                    due_day = _parse_iso_date(review.due_date)
+                    if due_day is not None and tomorrow < due_day <= forecast_end:
+                        forecast_counts[due_day] += 1
+            elif is_card_known(card):
+                new_count += 1
+
+        logs = list(session.exec(select(ReviewLog)).all())
+
+        if file_name is not None:
+            logs = [row for row in logs if row.card_id in scoped_card_ids]
+
+        ratings_by_day: dict[date, dict[int, int]] = {}
+        cards_by_day: dict[date, set[str]] = {}
+        new_cards_by_day: dict[date, set[str]] = {}
+
+        for row in logs:
+            log_day = _parse_iso_date(row.reviewed_date)
+            if log_day is None or log_day > study_day:
+                continue
+            day_ratings = ratings_by_day.setdefault(log_day, {})
+            rating_val = int(row.rating)
+            day_ratings[rating_val] = day_ratings.get(rating_val, 0) + 1
+
+            day_cards = cards_by_day.setdefault(log_day, set())
+            day_cards.add(row.card_id)
+            if row.is_new_enrollment or int(row.interval_before or 0) == 0:
+                new_cards_by_day.setdefault(log_day, set()).add(row.card_id)
+
+    weekly_points: list[DailyActivityPoint] = []
+    for offset in range(-history_span, 1):
+        day = study_day + timedelta(days=offset)
+        day_ratings = ratings_by_day.get(day, {})
+        all_day_cards = cards_by_day.get(day, set())
+        new_day_cards = new_cards_by_day.get(day, set()) & all_day_cards
+        weekly_points.append(
+            DailyActivityPoint(
+                day=day,
+                is_today=(offset == 0),
+                is_tomorrow=False,
+                again_count=day_ratings.get(int(ReviewRating.AGAIN), 0),
+                hard_count=day_ratings.get(int(ReviewRating.HARD), 0),
+                good_count=day_ratings.get(int(ReviewRating.GOOD), 0),
+                easy_count=day_ratings.get(int(ReviewRating.EASY), 0),
+                new_cards=len(new_day_cards),
+                review_cards=len(all_day_cards) - len(new_day_cards),
+                due_forecast=0,
+            )
+        )
+    weekly_points.append(
+        DailyActivityPoint(
+            day=tomorrow,
+            is_today=False,
+            is_tomorrow=True,
+            due_forecast=forecast_counts[tomorrow],
+        )
+    )
+
+    active_dates = {day for day, card_ids in cards_by_day.items() if card_ids}
+    current_streak, longest_streak = _compute_streaks(active_dates, study_day)
+
+    window_30_start = study_day - timedelta(days=29)
+    active_days_30d = sum(
+        1 for day in active_dates if window_30_start <= day <= study_day
+    )
+
+    r_again = 0
+    r_hard = 0
+    r_good = 0
+    r_easy = 0
+    for day, day_ratings in ratings_by_day.items():
+        if window_30_start <= day <= study_day:
+            r_again += day_ratings.get(int(ReviewRating.AGAIN), 0)
+            r_hard += day_ratings.get(int(ReviewRating.HARD), 0)
+            r_good += day_ratings.get(int(ReviewRating.GOOD), 0)
+            r_easy += day_ratings.get(int(ReviewRating.EASY), 0)
+    r_total = r_again + r_hard + r_good + r_easy
+    retention_rate = ((r_hard + r_good + r_easy) / r_total) if r_total > 0 else None
+
+    current_week_monday = study_day - timedelta(days=study_day.weekday())
+    grid_start = current_week_monday - timedelta(weeks=weeks_span - 1)
+    total_grid_days = (study_day - grid_start).days + 1
+    heatmap_days = tuple(
+        HeatmapDay(
+            day=grid_start + timedelta(days=i),
+            count=len(cards_by_day.get(grid_start + timedelta(days=i), set())),
+        )
+        for i in range(total_grid_days)
+    )
+
+    maturity = CardMaturityStats(
+        new_count=new_count,
+        young_count=young_count,
+        mature_count=mature_count,
+        total_active=new_count + young_count + mature_count,
+    )
+    retention_30d = RetentionStats(
+        window_days=30,
+        again_count=r_again,
+        hard_count=r_hard,
+        good_count=r_good,
+        easy_count=r_easy,
+        total_reviews=r_total,
+        retention_rate=retention_rate,
+    )
+    forecast = tuple(
+        ForecastDay(
+            day=study_day + timedelta(days=offset),
+            due_count=forecast_counts[study_day + timedelta(days=offset)],
+        )
+        for offset in range(1, forecast_span + 1)
+    )
+
+    return ReviewProgressStats(
+        study_day=study_day,
+        daily_review_limit=review_limit,
+        current_streak=current_streak,
+        longest_streak=longest_streak,
+        active_days_30d=active_days_30d,
+        weekly_bars=tuple(weekly_points),
+        maturity=maturity,
+        heatmap_days=heatmap_days,
+        retention_30d=retention_30d,
+        forecast_days=forecast,
     )
 
 

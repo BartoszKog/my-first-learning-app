@@ -8,9 +8,11 @@ from learning_app.data.review_service import (
     extra_due_batch_size,
     extra_new_batch_size,
     get_review_dashboard_summary,
+    get_review_progress_stats,
 )
 from learning_app.ui.app_session import AppSession
 from learning_app.ui.app_theme import AppTheme
+from learning_app.ui.components.review_charts import WeeklyReviewBarChart
 from learning_app.ui.layout_host import control_is_on_page
 from learning_app.ui.layout_metrics import LayoutMetrics
 from learning_app.ui.navigation import push_view
@@ -19,6 +21,7 @@ from learning_app.ui.route_paths import (
     REVIEW_CARDS_ROUTE,
     REVIEW_SESSION_ROUTE,
     REVIEW_SETS_ROUTE,
+    REVIEW_STATS_ROUTE,
 )
 
 _MUTED_COLOR = ft.Colors.BLUE_GREY_400
@@ -149,11 +152,53 @@ class ReviewHubControl(RoutableScreenMixin, ft.Column):
             width=width,
         )
 
+        self.streak_summary_text = ft.Text("", size=13, color=_MUTED_COLOR)
+        self.view_stats_button = ft.OutlinedButton(
+            content="Stats",
+            icon=ft.Icons.BAR_CHART,
+            on_click=self.on_view_stats_click,
+        )
+        self.weekly_chart = WeeklyReviewBarChart(
+            width=max(0, width - 2 * _CARD_PADDING),
+        )
+        self.progress_header_row = ft.Row(
+            [
+                ft.Column(
+                    [
+                        ft.Text("Progress", size=16, weight=ft.FontWeight.BOLD),
+                        self.streak_summary_text,
+                    ],
+                    spacing=2,
+                    expand=True,
+                ),
+                self.view_stats_button,
+            ],
+            alignment=ft.MainAxisAlignment.SPACE_BETWEEN,
+            vertical_alignment=ft.CrossAxisAlignment.CENTER,
+            width=max(0, width - 2 * _CARD_PADDING),
+        )
+        self.progress_card = ft.Container(
+            content=ft.Column(
+                [
+                    self.progress_header_row,
+                    self.weekly_chart,
+                ],
+                spacing=10,
+                tight=True,
+                width=max(0, width - 2 * _CARD_PADDING),
+            ),
+            padding=_CARD_PADDING,
+            border=ft.Border.all(1.5, ft.Colors.BLUE_GREY_700),
+            border_radius=8,
+            width=width,
+        )
+
         self.controls = [
             ft.Container(height=12),
             self.summary_card,
             self.sets_card,
             self.cards_card,
+            self.progress_card,
             ft.Container(height=24),
         ]
 
@@ -263,6 +308,25 @@ class ReviewHubControl(RoutableScreenMixin, ft.Column):
         self.cards_summary_text.value = (
             f"{summary.total_in_reviews} in reviews · {summary.total_excluded} removed"
         )
+
+        progress = get_review_progress_stats(daily_review_limit=summary.daily_review_limit)
+        self._last_progress = progress
+        if progress.current_streak > 0:
+            day_noun = "day" if progress.current_streak == 1 else "days"
+            self.streak_summary_text.value = (
+                f"Streak: {progress.current_streak} {day_noun} · "
+                f"{progress.active_days_30d}/30 active days"
+            )
+        elif progress.active_days_30d > 0:
+            self.streak_summary_text.value = (
+                f"No active streak · {progress.active_days_30d}/30 active days"
+            )
+        else:
+            self.streak_summary_text.value = "Start a daily review to begin your streak"
+        self.weekly_chart.set_data(
+            progress.weekly_bars,
+            daily_review_limit=progress.daily_review_limit,
+        )
         self.update_if_mounted()
 
     def on_start_review_click(self, e=None) -> None:
@@ -295,6 +359,11 @@ class ReviewHubControl(RoutableScreenMixin, ft.Column):
         if page is not None:
             push_view(page, REVIEW_CARDS_ROUTE)
 
+    def on_view_stats_click(self, e=None) -> None:
+        page = getattr(e, "page", None) or self._get_page()
+        if page is not None:
+            push_view(page, REVIEW_STATS_ROUTE)
+
     def apply_layout(self, metrics: LayoutMetrics | None = None) -> None:
         metrics = self.resolve_layout_metrics(metrics)
         width = metrics.settings_width
@@ -310,4 +379,8 @@ class ReviewHubControl(RoutableScreenMixin, ft.Column):
         self.sets_card.content.width = inner
         self.cards_card.width = width
         self.cards_card.content.width = inner
+        self.progress_card.width = width
+        self.progress_card.content.width = inner
+        self.progress_header_row.width = inner
+        self.weekly_chart.set_width(inner)
         self.update_if_mounted()

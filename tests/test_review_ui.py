@@ -28,6 +28,10 @@ from learning_app.data.srs import (
 )
 from learning_app.ui.app_session import AppSession
 from learning_app.ui.components.daily_review_tile import DailyReviewTile
+from learning_app.ui.components.review_charts import (
+    ActivityHeatmap,
+    WeeklyReviewBarChart,
+)
 from learning_app.ui.components.tiles_container import TilesContainer
 from learning_app.ui.keyboard_shortcuts import reset_ctrl_enter_actions_for_tests
 from learning_app.ui.review_preferences import (
@@ -40,12 +44,14 @@ from learning_app.ui.route_paths import (
     REVIEW_ROUTE,
     REVIEW_SESSION_ROUTE,
     REVIEW_SETS_ROUTE,
+    REVIEW_STATS_ROUTE,
 )
 from learning_app.ui.route_registry import DEEP_ROUTES, DRAWER_ROUTES, get_route
 from learning_app.ui.screens.review_cards_control import ReviewCardsControl
 from learning_app.ui.screens.review_hub_control import ReviewHubControl
 from learning_app.ui.screens.review_session_control import ReviewSessionControl
 from learning_app.ui.screens.review_sets_control import ReviewSetsControl
+from learning_app.ui.screens.review_stats_control import ReviewStatsControl
 from learning_app.ui.screens.set_settings_menu import SetSettingsMenu
 
 
@@ -142,10 +148,12 @@ def test_routes_registered_in_drawer_and_deep_stack():
     assert REVIEW_ROUTE in DRAWER_ROUTES
     assert REVIEW_SETS_ROUTE in DEEP_ROUTES
     assert REVIEW_CARDS_ROUTE in DEEP_ROUTES
+    assert REVIEW_STATS_ROUTE in DEEP_ROUTES
     assert REVIEW_SESSION_ROUTE in DEEP_ROUTES
     assert get_route(REVIEW_ROUTE).drawer_label == "Daily reviews"
     assert get_route(REVIEW_SETS_ROUTE).fallback_path == REVIEW_ROUTE
     assert get_route(REVIEW_CARDS_ROUTE).fallback_path == REVIEW_ROUTE
+    assert get_route(REVIEW_STATS_ROUTE).fallback_path == REVIEW_ROUTE
 
 
 def test_daily_review_tile_visible_on_home_only():
@@ -588,3 +596,124 @@ def test_review_hub_and_session_summary_split_extra_buttons_and_tomorrow_warning
     finally:
         AppChrome._appbar = prev_appbar
         AppChrome._bottom_appbar = prev_bottom
+
+
+def test_review_hub_progress_card_mode_toggle_and_stats_screen(monkeypatch):
+    from learning_app.ui.screens import review_hub_control as hub_mod
+
+    AppSession.set_page(SimpleNamespace(update=lambda: None))
+
+    # Empty state: ReviewHubControl and ReviewStatsControl both render cleanly
+    empty_hub = ReviewHubControl(width=340)
+    assert empty_hub.progress_card in empty_hub.controls
+    assert empty_hub.weekly_chart.mode == WeeklyReviewBarChart.MODE_RATINGS
+    assert empty_hub.weekly_chart.empty_hint.visible is True
+
+    empty_stats = ReviewStatsControl(width=340)
+    assert empty_stats.current_streak_value.value == "0d"
+    assert empty_stats.active_days_value.value == "0 / 30"
+
+    # Seed activity and verify hub progress card + mode switch + navigation to /review/stats
+    _seed_sets()
+    today = local_review_day()
+    frame = load_set("Defs_definitions.csv")
+    card_id = str(frame.loc[0, CARD_ID_COLUMN])
+    record_review_grade(card_id, ReviewRating.AGAIN, today=today, is_new_enrollment=True)
+    record_review_grade(card_id, ReviewRating.GOOD, today=today, is_new_enrollment=False)
+
+    hub = ReviewHubControl(width=360)
+    assert "Streak: 1 day" in hub.streak_summary_text.value
+    assert hub.weekly_chart.empty_hint.visible is False
+    assert hub.weekly_chart.mode == WeeklyReviewBarChart.MODE_RATINGS
+    assert len(hub.weekly_chart.legend_row.controls) == 5
+
+    # Toggle to New / Review mode via chip handler
+    hub.weekly_chart.mode_chips[WeeklyReviewBarChart.MODE_TYPE].on_select(SimpleNamespace())
+    assert hub.weekly_chart.mode == WeeklyReviewBarChart.MODE_TYPE
+    assert len(hub.weekly_chart.legend_row.controls) == 3
+
+    # Clicking Stats navigates to REVIEW_STATS_ROUTE
+    pushed: list[str] = []
+    monkeypatch.setattr(hub_mod, "push_view", lambda page, route, **kw: pushed.append(route))
+    hub.on_view_stats_click(SimpleNamespace(page=SimpleNamespace()))
+    assert pushed == [REVIEW_STATS_ROUTE]
+
+    # ReviewStatsControl renders populated stats and handles apply_layout resizing
+    stats_screen = ReviewStatsControl(width=360)
+    assert stats_screen.current_streak_value.value == "1d"
+    assert stats_screen.longest_streak_value.value == "1d"
+    assert stats_screen.active_days_value.value == "1 / 30"
+    assert "2 active flashcards" in stats_screen.subtitle.value
+
+    from learning_app.ui.layout_metrics import LayoutMetrics
+
+    resized = LayoutMetrics(
+        viewport_width=900,
+        viewport_height=700,
+        body_width=720,
+        form_width=640,
+        settings_width=600,
+        content_height=620,
+        breakpoint="wide",
+    )
+    hub.apply_layout(resized)
+    assert hub.progress_card.width == 600
+    assert hub.weekly_chart.width == 600 - 28
+    assert hub.weekly_chart.plot_holder.content.alignment == ft.Alignment.CENTER
+    assert hub.weekly_chart.plot_holder.content.content.width == WeeklyReviewBarChart._MAX_PLOT_WIDTH
+
+    stats_screen.apply_layout(resized)
+    assert stats_screen.consistency_card.width == 640
+    assert stats_screen.maturity_card.width == 640
+    assert stats_screen.retention_card.width == 640
+    assert stats_screen.forecast_card.width == 640
+    # Wide viewport constrains and centers maturity row, forecast plot, and compact heatmap tiles
+    maturity_wrapper = stats_screen.maturity_chart._body.content.controls[0]
+    assert maturity_wrapper.alignment == ft.Alignment.CENTER
+    assert maturity_wrapper.content.width == stats_screen.maturity_chart._MAX_CONTENT_WIDTH
+    forecast_wrapper = stats_screen.forecast_chart._body.content.controls[0]
+    assert forecast_wrapper.alignment == ft.Alignment.CENTER
+    assert forecast_wrapper.content.width == stats_screen.forecast_chart._MAX_PLOT_WIDTH
+    heatmap_first_cell = stats_screen.heatmap_chart._body.content.content.controls[1].controls[1]
+    assert heatmap_first_cell.width <= 16.0
+    assert heatmap_first_cell.height <= 16.0
+
+    # Consistency heatmap scales in 3-week steps (12, 15, 18, ..., 36) as width changes
+    assert ActivityHeatmap.weeks_for_width(260) == 12
+    assert ActivityHeatmap.weeks_for_width(315) == 15
+    assert ActivityHeatmap.weeks_for_width(375) == 18
+    assert ActivityHeatmap.weeks_for_width(612) == 30
+
+    assert stats_screen.heatmap_chart.visible_weeks == 30
+    assert stats_screen.consistency_title.value == "Consistency (30 weeks)"
+    # Row 1 (Monday) has 1 day-label container + 30 week cells
+    assert len(stats_screen.heatmap_chart._body.content.content.controls[1].controls) == 31
+
+    narrow = LayoutMetrics(
+        viewport_width=390,
+        viewport_height=844,
+        body_width=339,
+        form_width=323,
+        settings_width=312,
+        content_height=760,
+        breakpoint="compact",
+    )
+    stats_screen.apply_layout(narrow)
+    assert stats_screen.heatmap_chart.visible_weeks == 12
+    assert stats_screen.consistency_title.value == "Consistency (12 weeks)"
+    assert len(stats_screen.heatmap_chart._body.content.content.controls[1].controls) == 13
+
+    medium = LayoutMetrics(
+        viewport_width=520,
+        viewport_height=800,
+        body_width=452,
+        form_width=430,
+        settings_width=416,
+        content_height=720,
+        breakpoint="compact",
+    )
+    stats_screen.apply_layout(medium)
+    assert stats_screen.heatmap_chart.visible_weeks == 18
+    assert stats_screen.consistency_title.value == "Consistency (18 weeks)"
+    assert len(stats_screen.heatmap_chart._body.content.content.controls[1].controls) == 19
+

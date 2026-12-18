@@ -50,3 +50,6 @@ LEARN_DEFINITION_FIELD_WIDTH_RATIO_WINDOWS = 0.80
 
 # Scale of the Check button on the definition learn screen.
 LEARN_DEFINITION_CHECK_BUTTON_SCALE = 1.3
+
+# Minimum height of the SRS review flashcard as a fraction of viewport height.
+REVIEW_CARD_MIN_HEIGHT_RATIO = 0.3

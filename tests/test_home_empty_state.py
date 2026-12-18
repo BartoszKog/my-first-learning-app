@@ -312,7 +312,7 @@ def test_second_demo_install_matches_catalog_without_ghost_tiles():
         assert _tile_basenames(export) == catalog
         assert len(home_tiles) == len(catalog)
         assert len(export_tiles) == len(catalog)
-        assert len(home.list_view.controls) == len(catalog) + 1
+        assert len(home.list_view.controls) == len(catalog) + 2
         assert len(export.list_view.controls) == len(catalog) + 1
         assert len({tile._i for tile in home_tiles}) == len(catalog)
         assert [tile._i for tile in _snapshot_tiles(home)] == [tile._i for tile in home_tiles]

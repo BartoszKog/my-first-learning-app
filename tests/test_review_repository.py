@@ -1,0 +1,583 @@
+"""Repository and service tests for daily SRS flashcard reviews."""
+
+from datetime import date, timedelta
+from types import SimpleNamespace
+
+import pandas as pd
+from sqlmodel import Session, select
+
+from learning_app.data.app_data import (
+    AppData,
+    add_new_file,
+    create_empty_set,
+    delate_set,
+    load_set,
+    save_set,
+    set_default_progress,
+)
+from learning_app.data.constants import (
+    CARD_ID_COLUMN,
+    CHECKS_COLUMN,
+    EXAMPLE_SENTENCE_COLUMN,
+    StatsColumns,
+    WordDefinitions,
+)
+from learning_app.data.models import Card, CardReview, LearningSet, ReviewLog
+from learning_app.data.repository import get_engine, init_db, reset_storage
+from learning_app.data.review_service import (
+    EXTRA_DUE_BATCH_SIZE,
+    EXTRA_NEW_BATCH_SIZE,
+    build_review_queue,
+    get_learning_set_include_in_reviews,
+    get_review_dashboard_summary,
+    get_review_progress_stats,
+    list_review_cards,
+    list_sets_review_status,
+    record_review_grade,
+    set_card_review_excluded,
+    set_learning_set_include_in_reviews,
+    undo_review_grade,
+)
+from learning_app.data.srs import ReviewRating, local_review_day
+
+
+def _definition_row(word: str, definition: str, *, known: bool = False, example: str = "") -> dict:
+    return {
+        WordDefinitions.DEFINITION.value: definition,
+        WordDefinitions.WORD.value: word,
+        EXAMPLE_SENTENCE_COLUMN: example,
+        StatsColumns.CORRECT_ANSWERS.value: 2 if known else 0,
+        StatsColumns.GOOD_ANSWER.value: known,
+        StatsColumns.GOOD_ANSWERS_IN_A_ROW.value: known,
+        StatsColumns.WORD_TO_LEARN.value: False,
+        CHECKS_COLUMN: 2 if known else 0,
+    }
+
+
+def _create_definitions_set(file_name: str, title: str, rows: list[dict]) -> pd.DataFrame:
+    df = create_empty_set("definitions")
+    if rows:
+        df = pd.DataFrame(rows)
+    save_set(df, file_name)
+    add_new_file(file_name, title, "")
+    return load_set(file_name)
+
+
+def test_reaching_known_in_learn_enrolls_card_due_tomorrow():
+    file_name = "Enroll_definitions.csv"
+    _create_definitions_set(
+        file_name,
+        "Enroll",
+        [_definition_row("apple", "a fruit", known=False)],
+    )
+
+    app_data = AppData(file_name)
+    app_data.draw_index_group()
+    app_data.draw_new_row()
+    # First correct answer -> 1/0/0 (not Known yet)
+    app_data.good_answer_at_current_row()
+
+    with Session(get_engine()) as session:
+        assert session.exec(select(CardReview)).all() == []
+
+    # Second correct answer -> 1/1/0 (Known) -> auto-enrolled due tomorrow
+    app_data.good_answer_at_current_row()
+    tomorrow = (local_review_day() + timedelta(days=1)).isoformat()
+
+    with Session(get_engine()) as session:
+        reviews = session.exec(select(CardReview)).all()
+        assert len(reviews) == 1
+        assert reviews[0].due_date == tomorrow
+        assert reviews[0].excluded is False
+
+
+def test_daily_new_and_total_caps_and_review_more():
+    today = date(2026, 12, 16)
+    file_name = "Caps_definitions.csv"
+    rows = [_definition_row(f"word{i}", f"def{i}", known=True) for i in range(6)]
+    _create_definitions_set(file_name, "Caps", rows)
+
+    summary = get_review_dashboard_summary(
+        today=today,
+        daily_new_limit=2,
+        daily_review_limit=4,
+    )
+    assert summary.new_known_available == 6
+    assert summary.today_queue_count == 2
+    assert summary.extra_available_count == 4
+
+    queue = build_review_queue(
+        today=today,
+        daily_new_limit=2,
+        daily_review_limit=4,
+    )
+    assert len(queue) == 2
+    assert all(item.is_new_enrollment for item in queue)
+
+    for item in queue:
+        record_review_grade(
+            item.card_id,
+            ReviewRating.GOOD,
+            today=today,
+            is_new_enrollment=item.is_new_enrollment,
+        )
+
+    after_cap = get_review_dashboard_summary(
+        today=today,
+        daily_new_limit=2,
+        daily_review_limit=4,
+    )
+    assert after_cap.reviewed_today == 2
+    assert after_cap.new_enrolled_today == 2
+    assert after_cap.today_queue_count == 0
+    assert after_cap.extra_available_count == 4
+    assert after_cap.extra_due_available == 0
+    assert after_cap.extra_new_available == 4
+    assert after_cap.due_tomorrow_total == 2
+    assert after_cap.daily_review_limit == 4
+    assert after_cap.daily_new_limit == 2
+
+    extra_new_queue = build_review_queue(
+        today=today,
+        daily_new_limit=2,
+        daily_review_limit=4,
+        extra_mode="new",
+    )
+    assert len(extra_new_queue) == 2
+    assert all(item.is_new_enrollment and item.is_first_review for item in extra_new_queue)
+
+    extra_due_queue = build_review_queue(
+        today=today,
+        daily_new_limit=2,
+        daily_review_limit=4,
+        extra_mode="due",
+    )
+    assert extra_due_queue == []
+
+
+def test_split_extra_due_and_new_batches_and_tomorrow_forecast():
+    today = date(2026, 12, 16)
+    yesterday = today - timedelta(days=1)
+    file_name = "SplitExtra_definitions.csv"
+    # 20 due cards + 15 new Known cards
+    rows = [_definition_row(f"word{i}", f"def{i}", known=True) for i in range(35)]
+    frame = _create_definitions_set(file_name, "SplitExtra", rows)
+
+    for i in range(20):
+        card_id = str(frame.loc[i, CARD_ID_COLUMN])
+        record_review_grade(card_id, ReviewRating.GOOD, today=yesterday, is_new_enrollment=True)
+
+    # Set daily review limit to 50 and daily new limit to 15, then review 5 due cards
+    for i in range(5):
+        card_id = str(frame.loc[i, CARD_ID_COLUMN])
+        # Graded GOOD on reps==1 -> 6d interval (not due tomorrow)
+        record_review_grade(card_id, ReviewRating.GOOD, today=today, is_new_enrollment=False)
+
+    # With a 5-card daily review cap already met, 15 due + 15 new remain waiting
+    summary = get_review_dashboard_summary(
+        today=today,
+        daily_new_limit=15,
+        daily_review_limit=5,
+    )
+    assert summary.today_queue_count == 0
+    assert summary.extra_due_available == 15
+    assert summary.extra_new_available == 15
+    assert summary.extra_available_count == 30
+    # Remaining 15 unreviewed due cards carry into tomorrow's forecast
+    assert summary.due_tomorrow_total == 15
+
+    # Default caps (50 review / 15 new) still limit extra batches to smaller chunks (15 due / 10 new)
+    extra_due = build_review_queue(
+        today=today,
+        daily_new_limit=15,
+        daily_review_limit=50,
+        extra_mode="due",
+    )
+    assert len(extra_due) == min(15, EXTRA_DUE_BATCH_SIZE)
+    assert all(item.has_existing_review and not item.is_first_review for item in extra_due)
+
+    extra_new = build_review_queue(
+        today=today,
+        daily_new_limit=15,
+        daily_review_limit=50,
+        extra_mode="new",
+    )
+    assert len(extra_new) == EXTRA_NEW_BATCH_SIZE
+    assert all(item.is_new_enrollment and item.is_first_review for item in extra_new)
+
+
+def test_auto_enrolled_known_card_is_marked_first_review_until_graded():
+    file_name = "FirstReview_definitions.csv"
+    _create_definitions_set(
+        file_name,
+        "FirstReview",
+        [_definition_row("compass", "shows direction", known=False)],
+    )
+    app_data = AppData(file_name)
+    app_data.draw_index_group()
+    app_data.draw_new_row()
+    app_data.good_answer_at_current_row()
+    app_data.good_answer_at_current_row()
+
+    tomorrow = local_review_day() + timedelta(days=1)
+    queue = build_review_queue(today=tomorrow)
+    assert len(queue) == 1
+    assert queue[0].has_existing_review is True
+    assert queue[0].is_first_review is True
+
+
+def test_again_rating_keeps_known_flags_intact_and_undo_reverts_db():
+    today = date(2026, 12, 16)
+    file_name = "Again_definitions.csv"
+    frame = _create_definitions_set(
+        file_name,
+        "Again",
+        [_definition_row("bridge", "crosses a river", known=True)],
+    )
+    card_id = str(frame.loc[0, CARD_ID_COLUMN])
+
+    token, next_state, requeue = record_review_grade(
+        card_id,
+        ReviewRating.AGAIN,
+        today=today,
+        is_new_enrollment=True,
+    )
+    assert requeue is True
+    assert next_state.lapses == 1
+
+    # Card learning stats stay Known (1/1/0) — learning and retention stay separated
+    with Session(get_engine()) as session:
+        card = session.get(Card, card_id)
+        assert card is not None
+        assert card.good_answer is True
+        assert card.good_answers_in_a_row is True
+        assert card.word_to_learn is False
+        assert session.get(CardReview, card_id) is not None
+        assert len(session.exec(select(ReviewLog)).all()) == 1
+
+    undo_review_grade(token)
+    with Session(get_engine()) as session:
+        assert session.get(CardReview, card_id) is None
+        assert session.exec(select(ReviewLog)).all() == []
+
+
+def test_reset_default_progress_preserves_existing_card_reviews():
+    today = date(2026, 12, 16)
+    file_name = "KeepSrs_definitions.csv"
+    frame = _create_definitions_set(
+        file_name,
+        "KeepSrs",
+        [_definition_row("harbor", "sheltered water", known=True)],
+    )
+    card_id = str(frame.loc[0, CARD_ID_COLUMN])
+    record_review_grade(card_id, ReviewRating.EASY, today=today, is_new_enrollment=True)
+
+    # Resetting set learning progress to 0/0/0 must NOT wipe CardReview
+    set_default_progress(file_name)
+
+    with Session(get_engine()) as session:
+        card = session.get(Card, card_id)
+        review = session.get(CardReview, card_id)
+        assert card is not None
+        assert card.good_answer is False
+        assert card.correct_answers == 0
+        assert review is not None
+        assert review.interval_days == 4
+        assert review.excluded is False
+
+
+def test_edit_set_menu_preserves_card_id_and_card_review_on_content_edit():
+    from learning_app.ui.screens.edit_set_menu import EditSetMenu
+
+    today = date(2026, 12, 16)
+    file_name = "EditKeep_definitions.csv"
+    frame = _create_definitions_set(
+        file_name,
+        "EditKeep",
+        [_definition_row("appel", "a round fruit", known=True)],
+    )
+    original_card_id = str(frame.loc[0, CARD_ID_COLUMN])
+    record_review_grade(original_card_id, ReviewRating.GOOD, today=today, is_new_enrollment=True)
+
+    menu = EditSetMenu(file_name)
+    # Fix typo on the first edit card
+    card_control = menu.lv.controls[0]
+    card_control.dict_word_fields[WordDefinitions.WORD.value].value = "apple"
+    card_control.edited = True
+
+    dialogs = []
+    fake_page = SimpleNamespace(
+        show_dialog=dialogs.append,
+        update=lambda: None,
+    )
+    menu.on_save_click(SimpleNamespace(page=fake_page))
+
+    reloaded = load_set(file_name)
+    assert len(reloaded) == 1
+    assert reloaded.loc[0, WordDefinitions.WORD.value] == "apple"
+    assert str(reloaded.loc[0, CARD_ID_COLUMN]) == original_card_id
+    # Learning stats still reset to 0/0/0, while CardReview survives on the same card_id
+    assert bool(reloaded.loc[0, StatsColumns.GOOD_ANSWER.value]) is False
+
+    with Session(get_engine()) as session:
+        card = session.get(Card, original_card_id)
+        review = session.get(CardReview, original_card_id)
+        assert card is not None
+        assert card.streak == 0
+        assert card.last_checked_step == 0
+        assert card.last_checked_at is None
+        assert review is not None
+        assert review.interval_days == 1
+
+
+def test_manual_exclusion_prevents_reenrollment_and_supports_restore():
+    today = date(2026, 12, 16)
+    file_name = "ExcludeCard_definitions.csv"
+    frame = _create_definitions_set(
+        file_name,
+        "ExcludeCard",
+        [_definition_row("lantern", "portable light", known=True)],
+    )
+    card_id = str(frame.loc[0, CARD_ID_COLUMN])
+
+    # Remove unenrolled Known card from reviews
+    set_card_review_excluded(card_id, True, today=today)
+    assert build_review_queue(today=today) == []
+    assert [c.card_id for c in list_review_cards(status="excluded", today=today)] == [card_id]
+    assert list_review_cards(status="active", today=today) == []
+
+    # Re-answering in learn must not undo manual exclusion
+    app_data = AppData(file_name)
+    app_data.current_word_index = 0
+    app_data.current_word_row = app_data.words.loc[0]
+    app_data.good_answer_at_current_row()
+    assert build_review_queue(today=today) == []
+
+    # Restoring puts it back into active/due queue
+    set_card_review_excluded(card_id, False, today=today)
+    assert [item.card_id for item in build_review_queue(today=today)] == [card_id]
+
+
+def test_set_include_in_reviews_filter_and_cascade_delete():
+    today = date(2026, 12, 16)
+    included_file = "Included_definitions.csv"
+    excluded_file = "Excluded_definitions.csv"
+    _create_definitions_set(included_file, "Included", [_definition_row("sun", "star", known=True)])
+    excl_frame = _create_definitions_set(
+        excluded_file,
+        "Excluded",
+        [_definition_row("moon", "satellite", known=True)],
+    )
+    excl_card_id = str(excl_frame.loc[0, CARD_ID_COLUMN])
+    record_review_grade(excl_card_id, ReviewRating.GOOD, today=today, is_new_enrollment=True)
+
+    assert get_learning_set_include_in_reviews(excluded_file) is True
+    set_learning_set_include_in_reviews(excluded_file, False)
+    assert get_learning_set_include_in_reviews(excluded_file) is False
+
+    statuses = {s.file_name: s for s in list_sets_review_status(today=today)}
+    assert statuses[included_file].include_in_reviews is True
+    assert statuses[excluded_file].include_in_reviews is False
+
+    queue = build_review_queue(today=today + timedelta(days=2))
+    assert {item.set_file_name for item in queue} == {included_file}
+
+    # Deleting the set cascades to CardReview and ReviewLog
+    delate_set(excluded_file)
+    with Session(get_engine()) as session:
+        assert session.get(CardReview, excl_card_id) is None
+        logs = session.exec(select(ReviewLog).where(ReviewLog.card_id == excl_card_id)).all()
+        assert logs == []
+
+
+def test_migration_adds_include_in_reviews_to_legacy_db():
+    init_db()
+    engine = get_engine()
+    # Simulate a legacy database lacking include_in_reviews on learning_set
+    with engine.begin() as conn:
+        conn.exec_driver_sql("PRAGMA foreign_keys=OFF")
+        conn.exec_driver_sql(
+            """
+            CREATE TABLE learning_set_old (
+                id TEXT PRIMARY KEY,
+                kind TEXT NOT NULL,
+                title TEXT NOT NULL,
+                subtitle TEXT NOT NULL DEFAULT '',
+                created_at TEXT NOT NULL,
+                last_used TEXT,
+                use_count INTEGER NOT NULL DEFAULT 0,
+                source_file_name TEXT UNIQUE,
+                tts_language TEXT,
+                tts_auto_speak BOOLEAN,
+                speakers_word_formations BOOLEAN,
+                speakers_word BOOLEAN,
+                speakers_definition BOOLEAN,
+                speakers_example BOOLEAN,
+                retry_until_correct BOOLEAN,
+                queue_size INTEGER,
+                example_mode TEXT
+            )
+            """
+        )
+        conn.exec_driver_sql(
+            """
+            INSERT INTO learning_set_old (id, kind, title, subtitle, created_at, source_file_name)
+            VALUES ('legacy-1', 'definitions', 'Legacy', '', '2026-01-01T00:00:00', 'Legacy_definitions.csv')
+            """
+        )
+        conn.exec_driver_sql("DROP TABLE learning_set")
+        conn.exec_driver_sql("ALTER TABLE learning_set_old RENAME TO learning_set")
+        conn.exec_driver_sql("PRAGMA foreign_keys=ON")
+
+    reset_storage()
+    init_db()
+    with Session(get_engine()) as session:
+        row = session.get(LearningSet, "legacy-1")
+        assert row is not None
+        assert row.include_in_reviews is True
+
+
+def test_review_progress_stats_weekly_bars_ratings_vs_type_and_tomorrow():
+    today = date(2026, 12, 18)
+    day_minus_2 = today - timedelta(days=2)
+    day_minus_1 = today - timedelta(days=1)
+
+    rows = [_definition_row(f"word{i}", f"def{i}", known=True) for i in range(4)]
+    frame = _create_definitions_set("Progress_definitions.csv", "Progress", rows)
+    c0, c1, c2, _c3 = [str(frame.loc[i, CARD_ID_COLUMN]) for i in range(4)]
+
+    # 2 days ago: c0 new -> GOOD (1d interval -> due yesterday)
+    record_review_grade(c0, ReviewRating.GOOD, today=day_minus_2, is_new_enrollment=True)
+    # Yesterday: c0 reviewed -> GOOD (6d interval -> due in 5d); c1 new -> GOOD (1d -> due today)
+    record_review_grade(c0, ReviewRating.GOOD, today=day_minus_1, is_new_enrollment=False)
+    record_review_grade(c1, ReviewRating.GOOD, today=day_minus_1, is_new_enrollment=True)
+    # Today: c1 reviewed -> AGAIN then HARD (2 ratings, 1 unique review card -> due tomorrow)
+    record_review_grade(c1, ReviewRating.AGAIN, today=today, is_new_enrollment=False)
+    record_review_grade(c1, ReviewRating.HARD, today=today, is_new_enrollment=False)
+    # Today: c2 new -> AGAIN then EASY (2 ratings, 1 unique new card -> due tomorrow/4d)
+    record_review_grade(c2, ReviewRating.AGAIN, today=today, is_new_enrollment=True)
+    record_review_grade(c2, ReviewRating.EASY, today=today, is_new_enrollment=False)
+    # c3 stays unenrolled Known (counts as new maturity, not due tomorrow)
+
+    stats = get_review_progress_stats(today=today, daily_review_limit=20)
+    assert len(stats.weekly_bars) == 7  # 5 past + Today + Tomorrow
+    by_day = {pt.day: pt for pt in stats.weekly_bars}
+
+    assert by_day[today].is_today is True
+    assert by_day[today].again_count == 2
+    assert by_day[today].hard_count == 1
+    assert by_day[today].easy_count == 1
+    assert by_day[today].ratings_total == 4
+    # Unique cards today: c2 is new, c1 is review
+    assert by_day[today].new_cards == 1
+    assert by_day[today].review_cards == 1
+    assert by_day[today].cards_total == 2
+
+    assert by_day[day_minus_1].new_cards == 1
+    assert by_day[day_minus_1].review_cards == 1
+    assert by_day[day_minus_1].good_count == 2
+
+    tomorrow_bar = stats.weekly_bars[-1]
+    assert tomorrow_bar.is_tomorrow is True
+    assert tomorrow_bar.day == today + timedelta(days=1)
+    # c1 has 1d interval -> due tomorrow; c2 got AGAIN (reps=0) then EASY (4d); c0 due in 5d
+    assert tomorrow_bar.due_forecast == 1
+
+    # Streak covers day_minus_2, day_minus_1, today
+    assert stats.current_streak == 3
+    assert stats.longest_streak == 3
+    assert stats.active_days_30d == 3
+
+    # Retention over 30d: 7 total logs (2 AGAIN, 1 HARD, 3 GOOD, 1 EASY) -> 5/7
+    assert stats.retention_30d.total_reviews == 7
+    assert stats.retention_30d.again_count == 2
+    assert stats.retention_30d.retention_rate == 5 / 7
+
+
+def test_review_progress_stats_streaks_maturity_and_14_day_forecast():
+    today = date(2026, 12, 18)
+    included = _create_definitions_set(
+        "MatInc_definitions.csv",
+        "MatInc",
+        [_definition_row(f"inc{i}", f"def{i}", known=True) for i in range(5)],
+    )
+    excluded_set = _create_definitions_set(
+        "MatExc_definitions.csv",
+        "MatExc",
+        [_definition_row("exc0", "def0", known=True)],
+    )
+    set_learning_set_include_in_reviews("MatExc_definitions.csv", False)
+
+    _c_new, c_young, c_mature, c_overdue, c_removed = [
+        str(included.loc[i, CARD_ID_COLUMN]) for i in range(5)
+    ]
+    c_exc_set = str(excluded_set.loc[0, CARD_ID_COLUMN])
+
+    # Remove c_removed manually
+    set_card_review_excluded(c_removed, True, today=today)
+
+    # Create a historical 4-day streak (days -10..-7) and a 2-day streak ending yesterday (-2, -1)
+    # No review today -> current_streak should still be 2 (yesterday keeps streak alive)
+    for offset in (10, 9, 8, 7):
+        record_review_grade(
+            c_mature,
+            ReviewRating.EASY,
+            today=today - timedelta(days=offset),
+            is_new_enrollment=(offset == 10),
+        )
+    record_review_grade(c_young, ReviewRating.GOOD, today=today - timedelta(days=2), is_new_enrollment=True)
+    record_review_grade(c_young, ReviewRating.GOOD, today=today - timedelta(days=1), is_new_enrollment=False)
+    record_review_grade(c_overdue, ReviewRating.GOOD, today=today - timedelta(days=5), is_new_enrollment=True)
+    record_review_grade(c_exc_set, ReviewRating.GOOD, today=today - timedelta(days=1), is_new_enrollment=True)
+
+    # Force exact intervals/due dates to verify maturity buckets and 14-day forecast deterministically
+    with Session(get_engine()) as session:
+        rev_mature = session.get(CardReview, c_mature)
+        rev_mature.interval_days = 25
+        rev_mature.due_date = (today + timedelta(days=10)).isoformat()
+
+        rev_young = session.get(CardReview, c_young)
+        rev_young.interval_days = 6
+        rev_young.due_date = (today + timedelta(days=5)).isoformat()
+
+        rev_overdue = session.get(CardReview, c_overdue)
+        rev_overdue.interval_days = 1
+        rev_overdue.due_date = (today - timedelta(days=4)).isoformat()
+
+        session.add(rev_mature)
+        session.add(rev_young)
+        session.add(rev_overdue)
+        session.commit()
+
+    stats = get_review_progress_stats(today=today, daily_review_limit=15)
+
+    # Yesterday was active, today is not yet active -> current streak = 2, longest = 4
+    assert stats.current_streak == 2
+    assert stats.longest_streak == 4
+    # Active dates: -10,-9,-8,-7,-5,-2,-1 -> 7 active days in last 30d
+    assert stats.active_days_30d == 7
+
+    # Maturity excludes c_removed and c_exc_set: c_new (new), c_young + c_overdue (young), c_mature (mature)
+    assert stats.maturity.new_count == 1
+    assert stats.maturity.young_count == 2
+    assert stats.maturity.mature_count == 1
+    assert stats.maturity.total_active == 4
+
+    # 14-day forecast: day +1 carries overdue c_overdue (1), day +5 has c_young (1), day +10 has c_mature (1)
+    assert len(stats.forecast_days) == 14
+    by_forecast_day = {item.day: item.due_count for item in stats.forecast_days}
+    assert by_forecast_day[today + timedelta(days=1)] == 1
+    assert by_forecast_day[today + timedelta(days=5)] == 1
+    assert by_forecast_day[today + timedelta(days=10)] == 1
+    assert sum(item.due_count for item in stats.forecast_days) == 3
+
+    # Heatmap starts on a Monday and ends on today
+    assert stats.heatmap_days[0].day.weekday() == 0
+    assert stats.heatmap_days[-1].day == today
+
+    # Empty state returns None retention and 0 streaks
+    stats_empty = get_review_progress_stats(today=date(2025, 1, 1))
+    assert stats_empty.current_streak == 0
+    assert stats_empty.longest_streak == 0
+    assert stats_empty.retention_30d.retention_rate is None
+

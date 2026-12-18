@@ -1,0 +1,719 @@
+"""UI, preferences, keyboard shortcut, and routing tests for daily SRS reviews."""
+
+from datetime import timedelta
+from types import SimpleNamespace
+
+import flet as ft
+import pandas as pd
+import pytest
+
+from learning_app.data.app_data import add_new_file, load_set, save_set
+from learning_app.data.constants import (
+    CARD_ID_COLUMN,
+    CHECKS_COLUMN,
+    EXAMPLE_SENTENCE_COLUMN,
+    PartsOfSpeech,
+    StatsColumns,
+    WordDefinitions,
+)
+from learning_app.data.review_service import (
+    get_learning_set_include_in_reviews,
+    record_review_grade,
+)
+from learning_app.data.srs import (
+    AGAIN_REQUEUE_OFFSET,
+    HARD_REQUEUE_OFFSET,
+    ReviewRating,
+    local_review_day,
+)
+from learning_app.ui.app_session import AppSession
+from learning_app.ui.components.daily_review_tile import DailyReviewTile
+from learning_app.ui.components.review_charts import (
+    ActivityHeatmap,
+    WeeklyReviewBarChart,
+)
+from learning_app.ui.components.tiles_container import TilesContainer
+from learning_app.ui.keyboard_shortcuts import reset_ctrl_enter_actions_for_tests
+from learning_app.ui.review_preferences import (
+    DAILY_NEW_LIMIT_KEY,
+    DAILY_REVIEW_LIMIT_KEY,
+    ReviewPreferences,
+)
+from learning_app.ui.route_paths import (
+    REVIEW_CARDS_ROUTE,
+    REVIEW_ROUTE,
+    REVIEW_SESSION_ROUTE,
+    REVIEW_SETS_ROUTE,
+    REVIEW_STATS_ROUTE,
+)
+from learning_app.ui.route_registry import DEEP_ROUTES, DRAWER_ROUTES, get_route
+from learning_app.ui.screens.review_cards_control import ReviewCardsControl
+from learning_app.ui.screens.review_hub_control import ReviewHubControl
+from learning_app.ui.screens.review_session_control import ReviewSessionControl
+from learning_app.ui.screens.review_sets_control import ReviewSetsControl
+from learning_app.ui.screens.review_stats_control import ReviewStatsControl
+from learning_app.ui.screens.set_settings_menu import SetSettingsMenu
+
+
+class MemoryPreferences:
+    def __init__(self):
+        self.data = {}
+
+    async def set(self, key, value):
+        self.data[key] = value
+        return True
+
+    async def get(self, key):
+        return self.data.get(key)
+
+    async def contains_key(self, key):
+        return key in self.data
+
+    async def remove(self, key):
+        self.data.pop(key, None)
+        return True
+
+
+@pytest.fixture(autouse=True)
+def restore_review_preferences():
+    prev_new = ReviewPreferences.daily_new_limit
+    prev_total = ReviewPreferences.daily_review_limit
+    prev_page = AppSession._page
+    yield
+    ReviewPreferences.daily_new_limit = prev_new
+    ReviewPreferences.daily_review_limit = prev_total
+    AppSession._page = prev_page
+    reset_ctrl_enter_actions_for_tests()
+
+
+def _seed_sets():
+    defs_df = pd.DataFrame(
+        [
+            {
+                WordDefinitions.DEFINITION.value: "to make a formal request",
+                WordDefinitions.WORD.value: "apply",
+                EXAMPLE_SENTENCE_COLUMN: "Please {apply} before Friday.",
+                StatsColumns.CORRECT_ANSWERS.value: 2,
+                StatsColumns.GOOD_ANSWER.value: True,
+                StatsColumns.GOOD_ANSWERS_IN_A_ROW.value: True,
+                StatsColumns.WORD_TO_LEARN.value: False,
+                CHECKS_COLUMN: 2,
+            }
+        ]
+    )
+    save_set(defs_df, "Defs_definitions.csv")
+    add_new_file("Defs_definitions.csv", "Defs", "")
+
+    words_df = pd.DataFrame(
+        [
+            {
+                PartsOfSpeech.VERB.value: "assist",
+                PartsOfSpeech.PERSON.value: "assistant",
+                PartsOfSpeech.THING.value: "assistance",
+                PartsOfSpeech.ADJECTIVE.value: "",
+                PartsOfSpeech.ADVERB.value: "",
+                StatsColumns.CORRECT_ANSWERS.value: 2,
+                StatsColumns.GOOD_ANSWER.value: True,
+                StatsColumns.GOOD_ANSWERS_IN_A_ROW.value: True,
+                StatsColumns.WORD_TO_LEARN.value: False,
+                CHECKS_COLUMN: 2,
+            }
+        ]
+    )
+    save_set(words_df, "Words_words.csv")
+    add_new_file("Words_words.csv", "Words", "")
+
+
+@pytest.mark.asyncio
+async def test_review_preferences_load_clamp_and_save(monkeypatch):
+    storage = MemoryPreferences()
+    monkeypatch.setattr(
+        "learning_app.ui.review_preferences.get_shared_preferences",
+        lambda: storage,
+    )
+
+    await ReviewPreferences.load_from_preferences()
+    assert ReviewPreferences.daily_new_limit == ReviewPreferences.DAILY_NEW_LIMIT_DEFAULT
+    assert ReviewPreferences.daily_review_limit == ReviewPreferences.DAILY_REVIEW_LIMIT_DEFAULT
+    assert storage.data[DAILY_NEW_LIMIT_KEY] == str(ReviewPreferences.DAILY_NEW_LIMIT_DEFAULT)
+    assert storage.data[DAILY_REVIEW_LIMIT_KEY] == str(ReviewPreferences.DAILY_REVIEW_LIMIT_DEFAULT)
+
+    await ReviewPreferences.save_daily_new_limit(999)
+    await ReviewPreferences.save_daily_review_limit(1)
+    assert ReviewPreferences.daily_new_limit == ReviewPreferences.DAILY_NEW_LIMIT_MAX
+    assert ReviewPreferences.daily_review_limit == ReviewPreferences.DAILY_REVIEW_LIMIT_MIN
+
+
+def test_routes_registered_in_drawer_and_deep_stack():
+    assert REVIEW_ROUTE in DRAWER_ROUTES
+    assert REVIEW_SETS_ROUTE in DEEP_ROUTES
+    assert REVIEW_CARDS_ROUTE in DEEP_ROUTES
+    assert REVIEW_STATS_ROUTE in DEEP_ROUTES
+    assert REVIEW_SESSION_ROUTE in DEEP_ROUTES
+    assert get_route(REVIEW_ROUTE).drawer_label == "Daily reviews"
+    assert get_route(REVIEW_SETS_ROUTE).fallback_path == REVIEW_ROUTE
+    assert get_route(REVIEW_CARDS_ROUTE).fallback_path == REVIEW_ROUTE
+    assert get_route(REVIEW_STATS_ROUTE).fallback_path == REVIEW_ROUTE
+
+
+def test_daily_review_tile_visible_on_home_only():
+    _seed_sets()
+    AppSession.set_page(SimpleNamespace(update=lambda: None))
+    home = TilesContainer()
+    export = TilesContainer(export_mode=True)
+
+    assert isinstance(home.list_view.controls[0], DailyReviewTile)
+    assert "2 cards" in home.list_view.controls[0].title_text.value
+    assert not any(isinstance(c, DailyReviewTile) for c in export.list_view.controls)
+
+    home.searching = True
+    home.reset_indications()
+    assert not any(isinstance(c, DailyReviewTile) for c in home.list_view.controls)
+    home.turn_off_searching_mode()
+    assert isinstance(home.list_view.controls[0], DailyReviewTile)
+
+
+def test_set_settings_include_in_reviews_independent_of_use_app_settings():
+    _seed_sets()
+    menu = SetSettingsMenu("Defs_definitions.csv")
+    assert menu.use_app_settings_switch.value is True
+    assert menu.include_in_reviews_switch.disabled is False
+    assert menu.include_in_reviews_switch.value is True
+
+    # Toggle off while Use app settings is ON
+    menu.on_include_in_reviews_change(SimpleNamespace(control=SimpleNamespace(value=False)))
+    assert get_learning_set_include_in_reviews("Defs_definitions.csv") is False
+    assert menu.use_app_settings_switch.value is True
+
+    # Toggling Use app settings off/on must not reset include_in_reviews
+    menu.on_use_app_settings_change(SimpleNamespace(control=SimpleNamespace(value=False)))
+    assert get_learning_set_include_in_reviews("Defs_definitions.csv") is False
+    menu.on_use_app_settings_change(SimpleNamespace(control=SimpleNamespace(value=True)))
+    assert get_learning_set_include_in_reviews("Defs_definitions.csv") is False
+
+
+def test_review_session_flow_requeue_undo_and_keyboard():
+    from learning_app.ui.app_chrome import AppChrome
+
+    _seed_sets()
+    prev_appbar = AppChrome._appbar
+    prev_bottom = AppChrome._bottom_appbar
+    AppChrome._appbar = ft.AppBar()
+    AppChrome._bottom_appbar = ft.BottomAppBar()
+    page = SimpleNamespace(
+        on_keyboard_event=None,
+        update=lambda: None,
+        show_dialog=lambda d: None,
+        width=800,
+        height=600,
+        window=SimpleNamespace(width=800, height=600),
+        platform=None,
+        route=REVIEW_SESSION_ROUTE,
+        padding=None,
+        views=[],
+    )
+    AppSession.set_page(page)
+
+    try:
+        session = ReviewSessionControl(page=page, width=360)
+        assert session.initial_count == 2
+        assert session.controls == [
+            session.top_bar,
+            session.progress_label,
+            session.progress_bar,
+            session.centered_stage,
+        ]
+        assert session.centered_stage.expand is True
+        assert session.centered_stage.alignment == ft.Alignment.CENTER
+        assert session.stage_column.controls == [session.stage_balance]
+        assert session.stage_balance.content is session.card_stage
+        assert session.stage_balance.padding.bottom > 0
+        assert session.card_stage.controls == [
+            session.card_container,
+            session.show_answer_button,
+            session.rating_row,
+            session.summary_container,
+        ]
+        assert session.card_container.min_height == pytest.approx(600 * 0.3)
+        assert session.card_container.height is None
+        assert session.card_container.alignment == ft.Alignment.CENTER
+
+        # Resizing viewport updates card min_height dynamically while keeping height unbounded
+        page.height = 900
+        session.apply_layout()
+        assert session.card_container.min_height == pytest.approx(900 * 0.3)
+        assert session.card_container.height is None
+        assert session.revealed is False
+        assert session.show_answer_button.visible is True
+        assert session.rating_row.visible is False
+
+        # Mount shortcuts and reveal via Space
+        session.did_mount()
+        page.on_keyboard_event(SimpleNamespace(key=" ", ctrl=False, meta=False, alt=False, page=page))
+        assert session.revealed is True
+        assert set(session.rating_buttons.keys()) == set(ReviewRating)
+
+        first_card_id = session._current_item.card_id
+        # Rate "1" (Again) via keyboard -> requeued in session, not yet completed
+        page.on_keyboard_event(SimpleNamespace(key="1", ctrl=False, meta=False, alt=False, page=page))
+        assert first_card_id not in session.completed_card_ids
+        assert any(item.card_id == first_card_id for item in session.queue)
+        assert session.undo_button.disabled is False
+
+        # Undo restores the exact card back as current
+        session.on_undo_click()
+        assert session._current_item.card_id == first_card_id
+        assert session.revealed is False
+
+        # Complete both cards with Good ("3")
+        for _ in range(2):
+            session.on_show_answer_click()
+            session.grade_current_card(ReviewRating.GOOD)
+
+        assert session._current_item is None
+        assert session.summary_container.visible is True
+        assert len(session.completed_card_ids) == 2
+
+        session.will_unmount()
+    finally:
+        AppChrome._appbar = prev_appbar
+        AppChrome._bottom_appbar = prev_bottom
+
+
+def test_review_hub_remove_restore_and_sets_screen():
+    _seed_sets()
+    AppSession.set_page(SimpleNamespace(update=lambda: None))
+
+    hub = ReviewHubControl()
+    assert "2 cards ready today" in hub.summary_title.value
+    assert "2 in reviews · 0 removed" in hub.cards_summary_text.value
+    assert not hasattr(hub, "cards_column")
+
+    # ReviewCardsControl uses ListView with pinned header and removes/restores cards
+    cards_screen = ReviewCardsControl()
+    assert cards_screen.scroll is None
+    assert isinstance(cards_screen.cards_list_view, ft.ListView)
+    assert cards_screen.cards_list_view.expand is True
+    assert len(cards_screen.cards_list_view.controls) == 2
+    assert cards_screen.subtitle.value == "2 flashcards"
+
+    # Remove first card from reviews
+    first_tile = cards_screen.cards_list_view.controls[0].content
+    first_tile.trailing.on_click(SimpleNamespace())
+    assert len(cards_screen.cards_list_view.controls) == 1
+    assert cards_screen.subtitle.value == "1 flashcard"
+
+    hub.refresh_content()
+    assert "1 card ready today" in hub.summary_title.value
+    assert "1 in reviews · 1 removed" in hub.cards_summary_text.value
+
+    # Switch to Removed filter and restore
+    cards_screen.filter_chips["excluded"].on_select(SimpleNamespace())
+    assert len(cards_screen.cards_list_view.controls) == 1
+    cards_screen.cards_list_view.controls[0].content.trailing.on_click(SimpleNamespace())
+    assert cards_screen.subtitle.value == "0 flashcards"
+
+    cards_screen.filter_chips["active"].on_select(SimpleNamespace())
+    assert len(cards_screen.cards_list_view.controls) == 2
+    hub.refresh_content()
+    assert "2 cards ready today" in hub.summary_title.value
+    assert "2 in reviews · 0 removed" in hub.cards_summary_text.value
+
+    # ReviewSetsControl uses ListView with pinned header and toggles all sets off and back on
+    sets_screen = ReviewSetsControl()
+    assert sets_screen.scroll is None
+    assert isinstance(sets_screen.sets_list_view, ft.ListView)
+    assert sets_screen.sets_list_view.expand is True
+    assert len(sets_screen.sets_list_view.controls) == 2
+    assert "2 of 2 sets included" in sets_screen.subtitle.value
+    sets_screen.on_exclude_all_click()
+    assert "0 of 2 sets included" in sets_screen.subtitle.value
+    assert get_learning_set_include_in_reviews("Defs_definitions.csv") is False
+    assert get_learning_set_include_in_reviews("Words_words.csv") is False
+
+    sets_screen.on_include_all_click()
+    assert "2 of 2 sets included" in sets_screen.subtitle.value
+    assert get_learning_set_include_in_reviews("Defs_definitions.csv") is True
+
+
+def test_review_cards_pagination_in_memory_search_and_in_place_removal(monkeypatch):
+    from learning_app.ui.screens import review_cards_control as cards_mod
+
+    rows = [
+        {
+            WordDefinitions.DEFINITION.value: f"definition {i:02d}",
+            WordDefinitions.WORD.value: f"alpha{i:02d}" if i < 60 else f"special{i:02d}",
+            EXAMPLE_SENTENCE_COLUMN: "",
+            StatsColumns.CORRECT_ANSWERS.value: 2,
+            StatsColumns.GOOD_ANSWER.value: True,
+            StatsColumns.GOOD_ANSWERS_IN_A_ROW.value: True,
+            StatsColumns.WORD_TO_LEARN.value: False,
+            CHECKS_COLUMN: 2,
+        }
+        for i in range(65)
+    ]
+    save_set(pd.DataFrame(rows), "Large_definitions.csv")
+    add_new_file("Large_definitions.csv", "Large", "")
+    AppSession.set_page(SimpleNamespace(update=lambda: None))
+
+    real_list_review_cards = cards_mod.list_review_cards
+    query_calls = 0
+
+    def counting_list_review_cards(*args, **kwargs):
+        nonlocal query_calls
+        query_calls += 1
+        return real_list_review_cards(*args, **kwargs)
+
+    monkeypatch.setattr(cards_mod, "list_review_cards", counting_list_review_cards)
+
+    screen = ReviewCardsControl()
+    assert query_calls == 1
+    assert screen.subtitle.value == "65 flashcards"
+    # 50 cards + Show more button
+    assert len(screen.cards_list_view.controls) == 51
+    assert screen.show_more_button is not None
+    assert "15 cards remaining" in screen.show_more_button.content
+
+    # Clicking Show more appends remaining cards without rebuilding earlier tiles or hitting DB
+    first_card_control = screen.cards_list_view.controls[0]
+    screen.on_show_more_click()
+    assert query_calls == 1
+    assert screen.show_more_button is None
+    assert len(screen.cards_list_view.controls) == 65
+    assert screen.cards_list_view.controls[0] is first_card_control
+
+    # Search filters cached tab list in memory without querying DB again
+    screen.on_search_change(SimpleNamespace(control=SimpleNamespace(value="special")))
+    assert query_calls == 1
+    assert screen.subtitle.value == "5 of 65 matching"
+    assert len(screen.cards_list_view.controls) == 5
+
+    # Removing one matching card updates controls in place without querying DB or rebuilding siblings
+    second_matching_control = screen.cards_list_view.controls[1]
+    screen.cards_list_view.controls[0].content.trailing.on_click(SimpleNamespace())
+    assert query_calls == 1
+    assert screen.subtitle.value == "4 of 64 matching"
+    assert len(screen.cards_list_view.controls) == 4
+    assert screen.cards_list_view.controls[0] is second_matching_control
+
+
+def test_review_session_hard_requeues_later_than_again_and_shows_status_labels():
+    from learning_app.ui.app_chrome import AppChrome
+
+    today = local_review_day()
+    rows = [
+        {
+            WordDefinitions.DEFINITION.value: f"definition {i}",
+            WordDefinitions.WORD.value: f"word{i}",
+            EXAMPLE_SENTENCE_COLUMN: "",
+            StatsColumns.CORRECT_ANSWERS.value: 2,
+            StatsColumns.GOOD_ANSWER.value: True,
+            StatsColumns.GOOD_ANSWERS_IN_A_ROW.value: True,
+            StatsColumns.WORD_TO_LEARN.value: False,
+            CHECKS_COLUMN: 2,
+        }
+        for i in range(12)
+    ]
+    save_set(pd.DataFrame(rows), "Order_definitions.csv")
+    add_new_file("Order_definitions.csv", "Order", "")
+    frame = load_set("Order_definitions.csv")
+
+    # Card 0: overdue by 2 days (reviewed 3 days ago with 1d interval -> due 2 days ago)
+    overdue_id = str(frame.loc[0, CARD_ID_COLUMN])
+    record_review_grade(
+        overdue_id,
+        ReviewRating.GOOD,
+        today=today - timedelta(days=3),
+        is_new_enrollment=True,
+    )
+    # Card 1: due today (reviewed yesterday with 1d interval -> due today)
+    due_today_id = str(frame.loc[1, CARD_ID_COLUMN])
+    record_review_grade(
+        due_today_id,
+        ReviewRating.GOOD,
+        today=today - timedelta(days=1),
+        is_new_enrollment=True,
+    )
+
+    prev_appbar = AppChrome._appbar
+    prev_bottom = AppChrome._bottom_appbar
+    AppChrome._appbar = ft.AppBar()
+    AppChrome._bottom_appbar = ft.BottomAppBar()
+    page = SimpleNamespace(
+        on_keyboard_event=None,
+        update=lambda: None,
+        show_dialog=lambda d: None,
+        width=800,
+        height=600,
+        window=SimpleNamespace(width=800, height=600),
+        platform=None,
+        route=REVIEW_SESSION_ROUTE,
+        padding=None,
+        views=[],
+    )
+    AppSession.set_page(page)
+
+    try:
+        session = ReviewSessionControl(page=page, width=360)
+        assert session.initial_count == 12
+
+        # Card 0 is overdue by 2 days
+        assert session._current_item.card_id == overdue_id
+        assert session.current_card_status_label == "Overdue · 2d"
+        session.on_show_answer_click()
+        session.grade_current_card(ReviewRating.GOOD)
+
+        # Card 1 is due today
+        assert session._current_item.card_id == due_today_id
+        assert session.current_card_status_label == "Due"
+        session.on_show_answer_click()
+        session.grade_current_card(ReviewRating.GOOD)
+
+        # Card 2 is new (reps == 0); rate HARD -> requeued later (offset 7)
+        hard_card_id = session._current_item.card_id
+        assert session.current_card_status_label == "New"
+        session.on_show_answer_click()
+        session.grade_current_card(ReviewRating.HARD)
+        assert hard_card_id not in session.completed_card_ids
+        hard_pos = [item.card_id for item in session.queue].index(hard_card_id)
+
+        # Card 3 is new (reps == 0); rate AGAIN -> requeued sooner (offset 3)
+        again_card_id = session._current_item.card_id
+        assert session.current_card_status_label == "New"
+        session.on_show_answer_click()
+        session.grade_current_card(ReviewRating.AGAIN)
+        assert again_card_id not in session.completed_card_ids
+        again_pos = [item.card_id for item in session.queue].index(again_card_id)
+        hard_pos_after = [item.card_id for item in session.queue].index(hard_card_id)
+        assert again_pos == AGAIN_REQUEUE_OFFSET - 1
+        assert hard_pos == HARD_REQUEUE_OFFSET - 1
+        assert again_pos < hard_pos_after
+
+        # Advance until the AGAIN-requeued card appears -> status shows Retry
+        while session._current_item.card_id != again_card_id:
+            session.on_show_answer_click()
+            session.grade_current_card(ReviewRating.GOOD)
+        assert session.current_card_status_label == "Retry"
+    finally:
+        AppChrome._appbar = prev_appbar
+        AppChrome._bottom_appbar = prev_bottom
+
+
+def test_review_hub_and_session_summary_split_extra_buttons_and_tomorrow_warning():
+    from learning_app.ui.app_chrome import AppChrome
+
+    today = local_review_day()
+    yesterday = today - timedelta(days=1)
+    ReviewPreferences.daily_new_limit = 5
+    ReviewPreferences.daily_review_limit = 10
+
+    rows = [
+        {
+            WordDefinitions.DEFINITION.value: f"def {i}",
+            WordDefinitions.WORD.value: f"term{i}",
+            EXAMPLE_SENTENCE_COLUMN: "",
+            StatsColumns.CORRECT_ANSWERS.value: 2,
+            StatsColumns.GOOD_ANSWER.value: True,
+            StatsColumns.GOOD_ANSWERS_IN_A_ROW.value: True,
+            StatsColumns.WORD_TO_LEARN.value: False,
+            CHECKS_COLUMN: 2,
+        }
+        for i in range(25)
+    ]
+    save_set(pd.DataFrame(rows), "CapSplit_definitions.csv")
+    add_new_file("CapSplit_definitions.csv", "CapSplit", "")
+    frame = load_set("CapSplit_definitions.csv")
+
+    # 15 cards enrolled yesterday (all due today), 10 cards remain unenrolled Known
+    for i in range(15):
+        card_id = str(frame.loc[i, CARD_ID_COLUMN])
+        record_review_grade(card_id, ReviewRating.GOOD, today=yesterday, is_new_enrollment=True)
+
+    # Complete 10 cards today with AGAIN then GOOD -> due tomorrow, hitting daily_review_limit=10
+    for i in range(10):
+        card_id = str(frame.loc[i, CARD_ID_COLUMN])
+        record_review_grade(card_id, ReviewRating.AGAIN, today=today, is_new_enrollment=False)
+        record_review_grade(card_id, ReviewRating.GOOD, today=today, is_new_enrollment=False)
+
+    # Now: 5 due cards waiting + 10 new cards waiting; tomorrow has 10 (graded today) + 5 (unreviewed due) = 15 > 10 limit
+    prev_appbar = AppChrome._appbar
+    prev_bottom = AppChrome._bottom_appbar
+    AppChrome._appbar = ft.AppBar()
+    AppChrome._bottom_appbar = ft.BottomAppBar()
+    page = SimpleNamespace(
+        on_keyboard_event=None,
+        update=lambda: None,
+        show_dialog=lambda d: None,
+        width=800,
+        height=600,
+        window=SimpleNamespace(width=800, height=600),
+        platform=None,
+        route=REVIEW_SESSION_ROUTE,
+        padding=None,
+        views=[],
+    )
+    AppSession.set_page(page)
+
+    try:
+        hub = ReviewHubControl(page=page)
+        assert hub.summary_title.value == "Daily goal reached"
+        assert hub.tomorrow_forecast_text.visible is True
+        assert "15 / 10" in hub.tomorrow_forecast_text.value
+        assert "over cap" in hub.tomorrow_forecast_text.value
+        assert hub.review_more_due_button.visible is True
+        assert "5 more due" in hub.review_more_due_button.content
+        assert hub.review_more_new_button.visible is True
+        assert "5 more new" in hub.review_more_new_button.content
+        assert hub.extra_new_warning_text.visible is True
+
+        tile = DailyReviewTile()
+        assert "5 due, 10 new waiting" in tile.subtitle_text.value
+
+        # Session opened with normal cap lands on summary with both split buttons & warning
+        session = ReviewSessionControl(page=page, width=360)
+        assert session.summary_container.visible is True
+        assert session.tomorrow_forecast_text is not None
+        assert "15 / 10" in session.tomorrow_forecast_text.value
+        assert session.review_more_due_button is not None
+        assert session.review_more_new_button is not None
+        assert session.extra_new_warning_text is not None
+
+        # Clicking "Review more due" loads only the 5 due cards
+        session.on_review_more_due_click()
+        assert session.initial_count == 5
+        assert session._current_item is not None
+        assert session._current_item.has_existing_review is True
+
+        # Route factory parses extra="new" and loads only the new batch (capped at daily_new_limit=5)
+        route = get_route(REVIEW_SESSION_ROUTE)
+        controls = route.build_factory(page, {"extra": "new"})
+        assert controls is not None
+        new_session = controls[0]
+        assert new_session.extra_mode == "new"
+        assert new_session.initial_count == 5
+        assert new_session._current_item is not None
+        assert new_session._current_item.is_new_enrollment is True
+    finally:
+        AppChrome._appbar = prev_appbar
+        AppChrome._bottom_appbar = prev_bottom
+
+
+def test_review_hub_progress_card_mode_toggle_and_stats_screen(monkeypatch):
+    from learning_app.ui.screens import review_hub_control as hub_mod
+
+    AppSession.set_page(SimpleNamespace(update=lambda: None))
+
+    # Empty state: ReviewHubControl and ReviewStatsControl both render cleanly
+    empty_hub = ReviewHubControl(width=340)
+    assert empty_hub.progress_card in empty_hub.controls
+    assert empty_hub.weekly_chart.mode == WeeklyReviewBarChart.MODE_RATINGS
+    assert empty_hub.weekly_chart.empty_hint.visible is True
+
+    empty_stats = ReviewStatsControl(width=340)
+    assert empty_stats.current_streak_value.value == "0d"
+    assert empty_stats.active_days_value.value == "0 / 30"
+
+    # Seed activity and verify hub progress card + mode switch + navigation to /review/stats
+    _seed_sets()
+    today = local_review_day()
+    frame = load_set("Defs_definitions.csv")
+    card_id = str(frame.loc[0, CARD_ID_COLUMN])
+    record_review_grade(card_id, ReviewRating.AGAIN, today=today, is_new_enrollment=True)
+    record_review_grade(card_id, ReviewRating.GOOD, today=today, is_new_enrollment=False)
+
+    hub = ReviewHubControl(width=360)
+    assert "Streak: 1 day" in hub.streak_summary_text.value
+    assert hub.weekly_chart.empty_hint.visible is False
+    assert hub.weekly_chart.mode == WeeklyReviewBarChart.MODE_RATINGS
+    assert len(hub.weekly_chart.legend_row.controls) == 5
+
+    # Toggle to New / Review mode via chip handler
+    hub.weekly_chart.mode_chips[WeeklyReviewBarChart.MODE_TYPE].on_select(SimpleNamespace())
+    assert hub.weekly_chart.mode == WeeklyReviewBarChart.MODE_TYPE
+    assert len(hub.weekly_chart.legend_row.controls) == 3
+
+    # Clicking Stats navigates to REVIEW_STATS_ROUTE
+    pushed: list[str] = []
+    monkeypatch.setattr(hub_mod, "push_view", lambda page, route, **kw: pushed.append(route))
+    hub.on_view_stats_click(SimpleNamespace(page=SimpleNamespace()))
+    assert pushed == [REVIEW_STATS_ROUTE]
+
+    # ReviewStatsControl renders populated stats and handles apply_layout resizing
+    stats_screen = ReviewStatsControl(width=360)
+    assert stats_screen.current_streak_value.value == "1d"
+    assert stats_screen.longest_streak_value.value == "1d"
+    assert stats_screen.active_days_value.value == "1 / 30"
+    assert "2 active flashcards" in stats_screen.subtitle.value
+
+    from learning_app.ui.layout_metrics import LayoutMetrics
+
+    resized = LayoutMetrics(
+        viewport_width=900,
+        viewport_height=700,
+        body_width=720,
+        form_width=640,
+        settings_width=600,
+        content_height=620,
+        breakpoint="wide",
+    )
+    hub.apply_layout(resized)
+    assert hub.progress_card.width == 600
+    assert hub.weekly_chart.width == 600 - 28
+    assert hub.weekly_chart.plot_holder.content.alignment == ft.Alignment.CENTER
+    assert hub.weekly_chart.plot_holder.content.content.width == WeeklyReviewBarChart._MAX_PLOT_WIDTH
+
+    stats_screen.apply_layout(resized)
+    assert stats_screen.consistency_card.width == 640
+    assert stats_screen.maturity_card.width == 640
+    assert stats_screen.retention_card.width == 640
+    assert stats_screen.forecast_card.width == 640
+    # Wide viewport constrains and centers maturity row, forecast plot, and compact heatmap tiles
+    maturity_wrapper = stats_screen.maturity_chart._body.content.controls[0]
+    assert maturity_wrapper.alignment == ft.Alignment.CENTER
+    assert maturity_wrapper.content.width == stats_screen.maturity_chart._MAX_CONTENT_WIDTH
+    forecast_wrapper = stats_screen.forecast_chart._body.content.controls[0]
+    assert forecast_wrapper.alignment == ft.Alignment.CENTER
+    assert forecast_wrapper.content.width == stats_screen.forecast_chart._MAX_PLOT_WIDTH
+    heatmap_first_cell = stats_screen.heatmap_chart._body.content.content.controls[1].controls[1]
+    assert heatmap_first_cell.width <= 16.0
+    assert heatmap_first_cell.height <= 16.0
+
+    # Consistency heatmap scales in 3-week steps (12, 15, 18, ..., 36) as width changes
+    assert ActivityHeatmap.weeks_for_width(260) == 12
+    assert ActivityHeatmap.weeks_for_width(315) == 15
+    assert ActivityHeatmap.weeks_for_width(375) == 18
+    assert ActivityHeatmap.weeks_for_width(612) == 30
+
+    assert stats_screen.heatmap_chart.visible_weeks == 30
+    assert stats_screen.consistency_title.value == "Consistency (30 weeks)"
+    # Row 1 (Monday) has 1 day-label container + 30 week cells
+    assert len(stats_screen.heatmap_chart._body.content.content.controls[1].controls) == 31
+
+    narrow = LayoutMetrics(
+        viewport_width=390,
+        viewport_height=844,
+        body_width=339,
+        form_width=323,
+        settings_width=312,
+        content_height=760,
+        breakpoint="compact",
+    )
+    stats_screen.apply_layout(narrow)
+    assert stats_screen.heatmap_chart.visible_weeks == 12
+    assert stats_screen.consistency_title.value == "Consistency (12 weeks)"
+    assert len(stats_screen.heatmap_chart._body.content.content.controls[1].controls) == 13
+
+    medium = LayoutMetrics(
+        viewport_width=520,
+        viewport_height=800,
+        body_width=452,
+        form_width=430,
+        settings_width=416,
+        content_height=720,
+        breakpoint="compact",
+    )
+    stats_screen.apply_layout(medium)
+    assert stats_screen.heatmap_chart.visible_weeks == 18
+    assert stats_screen.consistency_title.value == "Consistency (18 weeks)"
+    assert len(stats_screen.heatmap_chart._body.content.content.controls[1].controls) == 19
+

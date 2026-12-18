@@ -98,6 +98,7 @@ class WeeklyReviewBarChart(ft.Column):
 
     _BAR_MAX_HEIGHT = 88.0
     _TOP_LABEL_HEIGHT = 16.0
+    _MAX_PLOT_WIDTH = 360.0
 
     def __init__(
         self,
@@ -140,6 +141,7 @@ class WeeklyReviewBarChart(ft.Column):
             wrap=True,
             spacing=10,
             run_spacing=4,
+            alignment=ft.MainAxisAlignment.CENTER,
             width=self._chart_width,
         )
         self.empty_hint = ft.Text(
@@ -252,7 +254,8 @@ class WeeklyReviewBarChart(ft.Column):
         )
 
         bar_count = len(bars)
-        slot_width = self._chart_width / max(bar_count, 1)
+        plot_width = min(self._chart_width, self._MAX_PLOT_WIDTH)
+        slot_width = plot_width / max(bar_count, 1)
         bar_width = max(14.0, min(30.0, slot_width - 10.0))
         stage_height = self._BAR_MAX_HEIGHT + self._TOP_LABEL_HEIGHT
 
@@ -404,26 +407,30 @@ class WeeklyReviewBarChart(ft.Column):
                 controls=bar_columns,
                 spacing=0,
                 vertical_alignment=ft.CrossAxisAlignment.END,
-                width=self._chart_width,
+                width=plot_width,
             )
         )
 
-        self.plot_holder.content = ft.Column(
-            controls=[
-                ft.Stack(
-                    controls=stack_layers,
-                    width=self._chart_width,
-                    height=stage_height,
-                ),
-                ft.Row(
-                    controls=label_cells,
-                    spacing=0,
-                    width=self._chart_width,
-                ),
-            ],
-            spacing=4,
-            tight=True,
+        self.plot_holder.content = ft.Container(
             width=self._chart_width,
+            alignment=ft.Alignment.CENTER,
+            content=ft.Column(
+                controls=[
+                    ft.Stack(
+                        controls=stack_layers,
+                        width=plot_width,
+                        height=stage_height,
+                    ),
+                    ft.Row(
+                        controls=label_cells,
+                        spacing=0,
+                        width=plot_width,
+                    ),
+                ],
+                spacing=4,
+                tight=True,
+                width=plot_width,
+            ),
         )
 
         if self.mode == self.MODE_TYPE:
@@ -450,6 +457,7 @@ class MaturityDonutChart(ft.Column):
 
     _RING_SIZE = 116.0
     _STROKE_WIDTH = 16.0
+    _MAX_CONTENT_WIDTH = 340.0
 
     def __init__(self, maturity: CardMaturityStats | None = None, *, width: float = 312):
         super().__init__()
@@ -584,15 +592,20 @@ class MaturityDonutChart(ft.Column):
                 )
             )
 
+        content_width = min(self._chart_width, self._MAX_CONTENT_WIDTH)
         content_controls: list[ft.Control] = [
-            ft.Row(
-                [
-                    donut,
-                    ft.Column(legend_rows, spacing=8, expand=True),
-                ],
-                spacing=16,
-                vertical_alignment=ft.CrossAxisAlignment.CENTER,
+            ft.Container(
                 width=self._chart_width,
+                alignment=ft.Alignment.CENTER,
+                content=ft.Row(
+                    [
+                        donut,
+                        ft.Column(legend_rows, spacing=8, expand=True),
+                    ],
+                    spacing=16,
+                    vertical_alignment=ft.CrossAxisAlignment.CENTER,
+                    width=content_width,
+                ),
             )
         ]
         if total <= 0:
@@ -678,7 +691,7 @@ class ActivityHeatmap(ft.Column):
         cell_size = max(
             8.0,
             min(
-                26.0,
+                16.0,
                 (available_for_cells - max(0, num_weeks - 1) * self._GAP) / max(num_weeks, 1),
             ),
         )
@@ -701,11 +714,11 @@ class ActivityHeatmap(ft.Column):
         last_month: int | None = None
         last_label_week = -3
         for w in range(num_weeks):
-            week_start = grid_monday + timedelta(days=w * 7)
-            show_label = (week_start.month != last_month) and (w - last_label_week >= 2)
-            if week_start.month != last_month:
-                last_month = week_start.month
-            label = week_start.strftime("%b") if show_label else ""
+            week_mid = grid_monday + timedelta(days=w * 7 + 3)
+            show_label = (week_mid.month != last_month) and (w - last_label_week >= 2)
+            if week_mid.month != last_month:
+                last_month = week_mid.month
+            label = week_mid.strftime("%b") if show_label else ""
             if show_label:
                 last_label_week = w
             month_row_controls.append(
@@ -903,6 +916,7 @@ class ForecastBarChart(ft.Column):
 
     _BAR_MAX_HEIGHT = 82.0
     _TOP_LABEL_HEIGHT = 15.0
+    _MAX_PLOT_WIDTH = 420.0
 
     def __init__(
         self,
@@ -962,7 +976,8 @@ class ForecastBarChart(ft.Column):
         )
         scale_max = max(max_due, self._daily_review_limit if show_cap_line else 1, 1)
 
-        slot_w = self._chart_width / max(len(days), 1)
+        plot_width = min(self._chart_width, self._MAX_PLOT_WIDTH)
+        slot_w = plot_width / max(len(days), 1)
         bar_w = max(8.0, min(18.0, slot_w - 5.0))
         stage_h = self._BAR_MAX_HEIGHT + self._TOP_LABEL_HEIGHT
 
@@ -1069,7 +1084,7 @@ class ForecastBarChart(ft.Column):
                 controls=bar_cols,
                 spacing=0,
                 vertical_alignment=ft.CrossAxisAlignment.END,
-                width=self._chart_width,
+                width=plot_width,
             )
         )
 
@@ -1086,11 +1101,28 @@ class ForecastBarChart(ft.Column):
 
         self._body.content = ft.Column(
             [
-                ft.Stack(controls=stack_layers, width=self._chart_width, height=stage_h),
-                ft.Row(controls=x_labels, spacing=0, width=self._chart_width),
-                ft.Text(caption, size=12, color=colors["muted"]),
+                ft.Container(
+                    width=self._chart_width,
+                    alignment=ft.Alignment.CENTER,
+                    content=ft.Column(
+                        [
+                            ft.Stack(controls=stack_layers, width=plot_width, height=stage_h),
+                            ft.Row(controls=x_labels, spacing=0, width=plot_width),
+                        ],
+                        spacing=4,
+                        tight=True,
+                        width=plot_width,
+                    ),
+                ),
+                ft.Text(
+                    caption,
+                    size=12,
+                    color=colors["muted"],
+                    text_align=ft.TextAlign.CENTER,
+                    width=self._chart_width,
+                ),
             ],
-            spacing=4,
+            spacing=6,
             tight=True,
             width=self._chart_width,
         )

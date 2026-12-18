@@ -656,10 +656,22 @@ def test_review_hub_progress_card_mode_toggle_and_stats_screen(monkeypatch):
     hub.apply_layout(resized)
     assert hub.progress_card.width == 600
     assert hub.weekly_chart.width == 600 - 28
+    assert hub.weekly_chart.plot_holder.content.alignment == ft.Alignment.CENTER
+    assert hub.weekly_chart.plot_holder.content.content.width == WeeklyReviewBarChart._MAX_PLOT_WIDTH
 
     stats_screen.apply_layout(resized)
     assert stats_screen.consistency_card.width == 640
     assert stats_screen.maturity_card.width == 640
     assert stats_screen.retention_card.width == 640
     assert stats_screen.forecast_card.width == 640
+    # Wide viewport constrains and centers maturity row, forecast plot, and compact heatmap tiles
+    maturity_wrapper = stats_screen.maturity_chart._body.content.controls[0]
+    assert maturity_wrapper.alignment == ft.Alignment.CENTER
+    assert maturity_wrapper.content.width == stats_screen.maturity_chart._MAX_CONTENT_WIDTH
+    forecast_wrapper = stats_screen.forecast_chart._body.content.controls[0]
+    assert forecast_wrapper.alignment == ft.Alignment.CENTER
+    assert forecast_wrapper.content.width == stats_screen.forecast_chart._MAX_PLOT_WIDTH
+    heatmap_first_cell = stats_screen.heatmap_chart._body.content.content.controls[1].controls[1]
+    assert heatmap_first_cell.width <= 16.0
+    assert heatmap_first_cell.height <= 16.0
 

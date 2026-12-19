@@ -717,3 +717,59 @@ def test_review_hub_progress_card_mode_toggle_and_stats_screen(monkeypatch):
     assert stats_screen.consistency_title.value == "Consistency (18 weeks)"
     assert len(stats_screen.heatmap_chart._body.content.content.controls[1].controls) == 19
 
+
+def test_daily_review_tile_and_hub_show_capped_queue_and_waiting_counts():
+    today = local_review_day()
+    yesterday = today - timedelta(days=1)
+
+    rows = [
+        {
+            WordDefinitions.DEFINITION.value: f"def {i}",
+            WordDefinitions.WORD.value: f"term{i}",
+            EXAMPLE_SENTENCE_COLUMN: "",
+            StatsColumns.CORRECT_ANSWERS.value: 2,
+            StatsColumns.GOOD_ANSWER.value: True,
+            StatsColumns.GOOD_ANSWERS_IN_A_ROW.value: True,
+            StatsColumns.WORD_TO_LEARN.value: False,
+            CHECKS_COLUMN: 2,
+        }
+        for i in range(22)
+    ]
+    save_set(pd.DataFrame(rows), "Subtitles_definitions.csv")
+    add_new_file("Subtitles_definitions.csv", "Subtitles", "")
+    frame = load_set("Subtitles_definitions.csv")
+
+    # 12 due reviews + 10 new Known cards
+    for i in range(12):
+        card_id = str(frame.loc[i, CARD_ID_COLUMN])
+        record_review_grade(card_id, ReviewRating.GOOD, today=yesterday, is_new_enrollment=True)
+
+    AppSession.set_page(SimpleNamespace(update=lambda: None))
+
+    # Daily cap 10 -> 10 due + 0 new in today's queue, 2 due + 10 new waiting
+    ReviewPreferences.daily_new_limit = 5
+    ReviewPreferences.daily_review_limit = 10
+
+    tile = DailyReviewTile()
+    assert tile.title_text.value == "Daily review · 10 cards"
+    assert "10 due" in tile.subtitle_text.value
+    assert "12 more waiting" in tile.subtitle_text.value
+    assert "10 new" not in tile.subtitle_text.value
+
+    hub = ReviewHubControl()
+    assert hub.summary_title.value == "10 cards ready today"
+    assert "10 due · 0 new in today's queue" in hub.summary_subtitle.value
+    assert "2 due, 10 new waiting beyond your daily cap" in hub.summary_subtitle.value
+
+    # Daily cap 20, new cap 5 -> 12 due + 5 new in today's queue, 5 new waiting
+    ReviewPreferences.daily_review_limit = 20
+    tile_mixed = DailyReviewTile()
+    assert tile_mixed.title_text.value == "Daily review · 17 cards"
+    assert "12 due · 5 new · 5 more waiting" in tile_mixed.subtitle_text.value
+
+    hub.refresh_content()
+    assert hub.summary_title.value == "17 cards ready today"
+    assert "12 due · 5 new in today's queue" in hub.summary_subtitle.value
+    assert "5 new waiting beyond your daily cap" in hub.summary_subtitle.value
+
+

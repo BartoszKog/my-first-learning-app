@@ -54,10 +54,12 @@ class DailyReviewTile(ft.Card):
         s = self.summary
         if s.today_queue_count > 0:
             parts: list[str] = []
-            if s.due_today_total > 0:
-                parts.append(f"{s.due_today_total} due")
-            if s.new_known_available > 0:
-                parts.append(f"{s.new_known_available} new")
+            if s.today_due_count > 0:
+                parts.append(f"{s.today_due_count} due")
+            if s.today_new_count > 0:
+                parts.append(f"{s.today_new_count} new")
+            if s.extra_available_count > 0:
+                parts.append(f"{s.extra_available_count} more waiting")
             breakdown = " · ".join(parts)
             return f"Tap to start flashcards ({breakdown})" if breakdown else "Tap to start flashcards"
         if s.extra_available_count > 0:

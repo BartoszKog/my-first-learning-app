@@ -4,8 +4,10 @@ Rules:
 - Cards entering ``Known`` (``1/1/0``) are auto-enrolled with ``due_date = tomorrow``.
 - Once a card has a ``CardReview`` row, it stays in reviews across card content
   edits, learning progress resets (``Set default progress``), and ``Again`` grades.
-- Pre-existing ``Known`` cards without a ``CardReview`` row enter gradually up to
-  the daily new-card limit.
+- Never-reviewed cards (both auto-enrolled cards once their ``due_date`` arrives
+  and pre-existing ``Known`` cards without a ``CardReview`` row) enter gradually
+  up to the daily new-card limit, after real due reviews. Auto-enrolled cards
+  take priority ahead of pre-existing ``Known`` cards within that new-card quota.
 - Manually removing a card sets ``CardReview.excluded = True`` so it is not
   auto-re-enrolled while still ``Known``; the user can restore it from ``/review``.
 """
@@ -75,6 +77,8 @@ class ReviewDashboardSummary:
     due_tomorrow_total: int = 0
     daily_new_limit: int = 15
     daily_review_limit: int = 50
+    today_due_count: int = 0
+    today_new_count: int = 0
 
 
 @dataclass(frozen=True)
@@ -349,10 +353,14 @@ def get_review_dashboard_summary(
             if review is not None:
                 if card.set_id in scoped_set_ids:
                     total_in_reviews += 1
-                    if review.due_date <= today_iso:
-                        due_today_total += 1
-                    if review.due_date <= tomorrow_iso:
-                        due_tomorrow_total += 1
+                    if review.last_reviewed_at is None:
+                        if review.due_date <= today_iso:
+                            new_known_available += 1
+                    else:
+                        if review.due_date <= today_iso:
+                            due_today_total += 1
+                        if review.due_date <= tomorrow_iso:
+                            due_tomorrow_total += 1
             elif is_card_known(card) and card.set_id in scoped_set_ids:
                 total_in_reviews += 1
                 new_known_available += 1
@@ -389,6 +397,8 @@ def get_review_dashboard_summary(
         due_tomorrow_total=due_tomorrow_total,
         daily_new_limit=new_limit,
         daily_review_limit=review_limit,
+        today_due_count=due_capped,
+        today_new_count=new_capped,
     )
 
 
@@ -483,19 +493,20 @@ def get_review_progress_stats(
                 continue
             if review is not None:
                 interval = int(review.interval_days or 0)
-                if interval <= 0:
+                if review.last_reviewed_at is None or interval <= 0:
                     new_count += 1
                 elif interval < MATURE_INTERVAL_DAYS:
                     young_count += 1
                 else:
                     mature_count += 1
 
-                if review.due_date <= tomorrow_iso:
-                    forecast_counts[tomorrow] += 1
-                else:
-                    due_day = _parse_iso_date(review.due_date)
-                    if due_day is not None and tomorrow < due_day <= forecast_end:
-                        forecast_counts[due_day] += 1
+                if review.last_reviewed_at is not None:
+                    if review.due_date <= tomorrow_iso:
+                        forecast_counts[tomorrow] += 1
+                    else:
+                        due_day = _parse_iso_date(review.due_date)
+                        if due_day is not None and tomorrow < due_day <= forecast_end:
+                            forecast_counts[due_day] += 1
             elif is_card_known(card):
                 new_count += 1
 
@@ -666,17 +677,30 @@ def build_review_queue(
             if review is not None:
                 if review.excluded or review.due_date > today_iso:
                     continue
-                item = _to_queue_item(
-                    card,
-                    learning_set,
-                    srs_state=_state_from_review(review),
-                    is_new_enrollment=False,
-                    has_existing_review=True,
-                    is_first_review=(review.last_reviewed_at is None),
-                )
-                due_entries.append(
-                    ((review.due_date, review.interval_days, card.position, card.id), item)
-                )
+                if review.last_reviewed_at is None:
+                    item = _to_queue_item(
+                        card,
+                        learning_set,
+                        srs_state=_state_from_review(review),
+                        is_new_enrollment=False,
+                        has_existing_review=True,
+                        is_first_review=True,
+                    )
+                    new_entries.append(
+                        ((0, review.due_date, card.position, card.id), item)
+                    )
+                else:
+                    item = _to_queue_item(
+                        card,
+                        learning_set,
+                        srs_state=_state_from_review(review),
+                        is_new_enrollment=False,
+                        has_existing_review=True,
+                        is_first_review=False,
+                    )
+                    due_entries.append(
+                        ((review.due_date, review.interval_days, card.position, card.id), item)
+                    )
             elif is_card_known(card):
                 item = _to_queue_item(
                     card,
@@ -687,7 +711,7 @@ def build_review_queue(
                     is_first_review=True,
                 )
                 new_entries.append(
-                    ((learning_set.title.lower(), card.position, card.id), item)
+                    ((1, learning_set.title.lower(), card.position, card.id), item)
                 )
 
         reviewed_today, new_enrolled_today = _today_log_counts(session, today_iso)
@@ -789,12 +813,15 @@ def record_review_grade(
                 )
             )
 
+        first_srs_grade = (is_new_enrollment and not existed_before) or (
+            existed_before and prev_last is None
+        )
         log_row = ReviewLog(
             card_id=str(card_id),
             rating=int(rating),
             reviewed_date=today_iso,
             reviewed_at=now_utc,
-            is_new_enrollment=bool(is_new_enrollment and not existed_before),
+            is_new_enrollment=bool(first_srs_grade),
             interval_before=current_state.interval_days,
             interval_after=next_state.interval_days,
         )
@@ -997,7 +1024,10 @@ def list_sets_review_status(*, today: date | None = None) -> list[SetReviewStatu
                     bucket["excluded"] += 1
                 else:
                     bucket["enrolled"] += 1
-                    if review.due_date <= today_iso:
+                    if review.last_reviewed_at is None:
+                        if review.due_date <= today_iso:
+                            bucket["new_known"] += 1
+                    elif review.due_date <= today_iso:
                         bucket["due"] += 1
             elif is_card_known(card):
                 bucket["new_known"] += 1

@@ -217,9 +217,25 @@ class ReviewHubControl(RoutableScreenMixin, ft.Column):
         if summary.today_queue_count > 0:
             noun = "card" if summary.today_queue_count == 1 else "cards"
             self.summary_title.value = f"{summary.today_queue_count} {noun} ready today"
-            self.summary_subtitle.value = (
-                f"{summary.due_today_total} due · {summary.new_known_available} new from Known"
+            queue_detail = (
+                f"{summary.today_due_count} due · {summary.today_new_count} new in today's queue"
             )
+            if summary.extra_available_count > 0:
+                extra_parts: list[str] = []
+                if summary.extra_due_available > 0:
+                    extra_parts.append(f"{summary.extra_due_available} due")
+                if summary.extra_new_available > 0:
+                    extra_parts.append(f"{summary.extra_new_available} new")
+                waiting_detail = (
+                    ", ".join(extra_parts)
+                    if extra_parts
+                    else f"{summary.extra_available_count} more"
+                )
+                self.summary_subtitle.value = (
+                    f"{queue_detail} · {waiting_detail} waiting beyond your daily cap"
+                )
+            else:
+                self.summary_subtitle.value = queue_detail
             self.start_review_button.disabled = False
         elif summary.extra_available_count > 0:
             self.summary_title.value = "Daily goal reached"

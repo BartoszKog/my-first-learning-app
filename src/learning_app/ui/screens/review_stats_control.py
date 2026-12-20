@@ -187,6 +187,7 @@ class ReviewStatsControl(RoutableScreenMixin, ft.Column):
         self.forecast_chart.set_data(
             stats.forecast_days,
             daily_review_limit=stats.daily_review_limit,
+            upcoming_new_total=stats.upcoming_new_total,
         )
         self.update_if_mounted()
 

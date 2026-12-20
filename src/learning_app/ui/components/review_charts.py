@@ -32,6 +32,8 @@ def _palette() -> dict[str, str]:
         "mature": ft.Colors.TEAL_400 if dark else ft.Colors.TEAL_700,
         "due_border": ft.Colors.TEAL_300 if dark else ft.Colors.TEAL_700,
         "due_fill": ft.Colors.with_opacity(0.22, ft.Colors.TEAL_400 if dark else ft.Colors.TEAL_600),
+        "new_forecast_border": ft.Colors.BLUE_300 if dark else ft.Colors.BLUE_700,
+        "new_forecast_fill": ft.Colors.with_opacity(0.22, ft.Colors.BLUE_400 if dark else ft.Colors.BLUE_600),
         "warn": ft.Colors.AMBER_300 if dark else ft.Colors.ORANGE_800,
         "warn_fill": ft.Colors.with_opacity(0.22, ft.Colors.AMBER_400 if dark else ft.Colors.ORANGE_700),
         "muted": ft.Colors.BLUE_GREY_400 if dark else ft.Colors.BLUE_GREY_600,
@@ -197,7 +199,7 @@ class WeeklyReviewBarChart(ft.Column):
 
     def _bar_value(self, point: DailyActivityPoint) -> int:
         if point.is_tomorrow:
-            return point.due_forecast
+            return point.due_forecast + point.new_forecast
         if self.mode == self.MODE_TYPE:
             return point.cards_total
         return point.ratings_total
@@ -210,6 +212,13 @@ class WeeklyReviewBarChart(ft.Column):
                 if self._daily_review_limit > 0
                 else ""
             )
+            if point.new_forecast > 0:
+                total = point.due_forecast + point.new_forecast
+                return (
+                    f"Tomorrow ({date_str})\n"
+                    f"Due: {point.due_forecast} · Planned new: {point.new_forecast} "
+                    f"(Total: {total}{cap_note})"
+                )
             return f"Tomorrow ({date_str})\nDue: {point.due_forecast}{cap_note}"
         prefix = "Today" if point.is_today else point.day.strftime("%a")
         if self.mode == self.MODE_TYPE:
@@ -264,15 +273,52 @@ class WeeklyReviewBarChart(ft.Column):
 
         for point, val in zip(bars, values):
             if point.is_tomorrow:
-                over_cap = self._daily_review_limit > 0 and val > self._daily_review_limit
-                if val > 0:
-                    bar_h = max(4.0, min(self._BAR_MAX_HEIGHT, (val / scale_max) * self._BAR_MAX_HEIGHT))
-                    bar_visual: ft.Control = ft.Container(
-                        width=bar_width,
-                        height=bar_h,
-                        bgcolor=colors["warn_fill"] if over_cap else colors["due_fill"],
-                        border=ft.Border.all(1.5, colors["warn"] if over_cap else colors["due_border"]),
-                        border_radius=ft.BorderRadius.only(top_left=4, top_right=4),
+                over_cap = (
+                    self._daily_review_limit > 0
+                    and point.due_forecast > self._daily_review_limit
+                )
+                due_border = colors["warn"] if over_cap else colors["due_border"]
+                due_fill = colors["warn_fill"] if over_cap else colors["due_fill"]
+                tomorrow_segments = [
+                    (point.new_forecast, colors["new_forecast_fill"], colors["new_forecast_border"]),
+                    (point.due_forecast, due_fill, due_border),
+                ]
+                scaled_tom = _scale_segment_heights(
+                    [(seg_val, seg_fill) for seg_val, seg_fill, _ in tomorrow_segments],
+                    scale_max,
+                    self._BAR_MAX_HEIGHT,
+                    min_segment_height=4.0,
+                )
+                non_zero_borders = [
+                    seg_border for seg_val, _, seg_border in tomorrow_segments if seg_val > 0
+                ]
+                if scaled_tom:
+                    tom_controls: list[ft.Control] = []
+                    for idx, ((seg_h, seg_fill), seg_border) in enumerate(
+                        zip(scaled_tom, non_zero_borders)
+                    ):
+                        tom_controls.append(
+                            ft.Container(
+                                width=bar_width,
+                                height=seg_h,
+                                bgcolor=seg_fill,
+                                border=ft.Border.all(1.5, seg_border),
+                                border_radius=(
+                                    ft.BorderRadius.only(top_left=4, top_right=4)
+                                    if idx == 0
+                                    else None
+                                ),
+                            )
+                        )
+                    bar_visual: ft.Control = (
+                        tom_controls[0]
+                        if len(tom_controls) == 1
+                        else ft.Column(
+                            controls=tom_controls,
+                            spacing=0,
+                            tight=True,
+                            horizontal_alignment=ft.CrossAxisAlignment.CENTER,
+                        )
                     )
                 else:
                     bar_visual = ft.Container(
@@ -328,7 +374,11 @@ class WeeklyReviewBarChart(ft.Column):
 
             count_color = (
                 colors["warn"]
-                if point.is_tomorrow and self._daily_review_limit > 0 and val > self._daily_review_limit
+                if (
+                    point.is_tomorrow
+                    and self._daily_review_limit > 0
+                    and point.due_forecast > self._daily_review_limit
+                )
                 else colors["muted"]
             )
             count_text = ft.Text(
@@ -357,7 +407,10 @@ class WeeklyReviewBarChart(ft.Column):
                 lbl_weight = ft.FontWeight.BOLD
             elif point.is_tomorrow:
                 lbl_text = "Tom."
-                over_cap = self._daily_review_limit > 0 and val > self._daily_review_limit
+                over_cap = (
+                    self._daily_review_limit > 0
+                    and point.due_forecast > self._daily_review_limit
+                )
                 lbl_color = colors["warn"] if over_cap else colors["muted"]
                 lbl_weight = ft.FontWeight.W_600 if over_cap else ft.FontWeight.NORMAL
             else:
@@ -433,20 +486,31 @@ class WeeklyReviewBarChart(ft.Column):
             ),
         )
 
+        has_new_forecast = any(p.is_tomorrow and p.new_forecast > 0 for p in bars)
         if self.mode == self.MODE_TYPE:
-            self.legend_row.controls = [
+            legend_controls = [
                 _legend_item(colors["new"], "New"),
                 _legend_item(colors["review"], "Review"),
                 _legend_item(colors["due_border"], "Due", outlined=True, fill_color=colors["due_fill"]),
             ]
         else:
-            self.legend_row.controls = [
+            legend_controls = [
                 _legend_item(colors["again"], "Again"),
                 _legend_item(colors["hard"], "Hard"),
                 _legend_item(colors["good"], "Good"),
                 _legend_item(colors["easy"], "Easy"),
                 _legend_item(colors["due_border"], "Due", outlined=True, fill_color=colors["due_fill"]),
             ]
+        if has_new_forecast:
+            legend_controls.append(
+                _legend_item(
+                    colors["new_forecast_border"],
+                    "Planned new",
+                    outlined=True,
+                    fill_color=colors["new_forecast_fill"],
+                )
+            )
+        self.legend_row.controls = legend_controls
 
         self.empty_hint.color = colors["muted"]
         self.empty_hint.visible = not has_any_activity
@@ -943,7 +1007,7 @@ class RetentionSummaryBar(ft.Column):
 
 
 class ForecastBarChart(ft.Column):
-    """14-day upcoming due-card forecast bar chart with daily limit indicator."""
+    """14-day upcoming due and planned new card forecast bar chart with daily limit indicator."""
 
     _BAR_MAX_HEIGHT = 82.0
     _TOP_LABEL_HEIGHT = 15.0
@@ -954,11 +1018,13 @@ class ForecastBarChart(ft.Column):
         forecast_days: tuple[ForecastDay, ...] = (),
         *,
         daily_review_limit: int = 50,
+        upcoming_new_total: int = 0,
         width: float = 312,
     ):
         super().__init__()
         self._forecast = tuple(forecast_days)
         self._daily_review_limit = max(0, int(daily_review_limit))
+        self._upcoming_new_total = max(0, int(upcoming_new_total))
         self._chart_width = max(140.0, float(width))
         self.spacing = 6
         self.tight = True
@@ -972,9 +1038,11 @@ class ForecastBarChart(ft.Column):
         forecast_days: tuple[ForecastDay, ...],
         *,
         daily_review_limit: int,
+        upcoming_new_total: int = 0,
     ) -> None:
         self._forecast = tuple(forecast_days)
         self._daily_review_limit = max(0, int(daily_review_limit))
+        self._upcoming_new_total = max(0, int(upcoming_new_total))
         self._rebuild()
         _safe_update(self)
 
@@ -1000,12 +1068,13 @@ class ForecastBarChart(ft.Column):
             return
 
         total_due = sum(d.due_count for d in days)
-        max_due = max((d.due_count for d in days), default=0)
+        total_planned_new = sum(d.planned_new_count for d in days)
+        max_total = max((d.due_count + d.planned_new_count for d in days), default=0)
         show_cap_line = (
             self._daily_review_limit > 0
-            and max_due >= self._daily_review_limit * 0.4
+            and max_total >= self._daily_review_limit * 0.4
         )
-        scale_max = max(max_due, self._daily_review_limit if show_cap_line else 1, 1)
+        scale_max = max(max_total, self._daily_review_limit if show_cap_line else 1, 1)
 
         plot_width = min(self._chart_width, self._MAX_PLOT_WIDTH)
         slot_w = plot_width / max(len(days), 1)
@@ -1016,14 +1085,60 @@ class ForecastBarChart(ft.Column):
         x_labels: list[ft.Control] = []
 
         for idx, item in enumerate(days):
-            over_cap = self._daily_review_limit > 0 and item.due_count > self._daily_review_limit
-            if item.due_count > 0:
-                bar_h = max(4.0, min(self._BAR_MAX_HEIGHT, (item.due_count / scale_max) * self._BAR_MAX_HEIGHT))
-                bar = ft.Container(
-                    width=bar_w,
-                    height=bar_h,
-                    bgcolor=colors["warn"] if over_cap else colors["good"],
-                    border_radius=ft.BorderRadius.only(top_left=3, top_right=3),
+            day_total = item.due_count + item.planned_new_count
+            over_cap = (
+                self._daily_review_limit > 0
+                and item.due_count > self._daily_review_limit
+            )
+            due_color = colors["warn"] if over_cap else colors["good"]
+            scaled = _scale_segment_heights(
+                [
+                    (item.planned_new_count, colors["new_forecast_fill"]),
+                    (item.due_count, due_color),
+                ],
+                scale_max,
+                self._BAR_MAX_HEIGHT,
+                min_segment_height=4.0,
+            )
+            segment_kinds = [
+                kind
+                for val, kind in (
+                    (item.planned_new_count, "new"),
+                    (item.due_count, "due"),
+                )
+                if val > 0
+            ]
+            if scaled:
+                seg_controls: list[ft.Control] = []
+                for seg_idx, ((seg_h, seg_fill), kind) in enumerate(
+                    zip(scaled, segment_kinds)
+                ):
+                    seg_controls.append(
+                        ft.Container(
+                            width=bar_w,
+                            height=seg_h,
+                            bgcolor=seg_fill,
+                            border=(
+                                ft.Border.all(1.5, colors["new_forecast_border"])
+                                if kind == "new"
+                                else None
+                            ),
+                            border_radius=(
+                                ft.BorderRadius.only(top_left=3, top_right=3)
+                                if seg_idx == 0
+                                else None
+                            ),
+                        )
+                    )
+                bar: ft.Control = (
+                    seg_controls[0]
+                    if len(seg_controls) == 1
+                    else ft.Column(
+                        controls=seg_controls,
+                        spacing=0,
+                        tight=True,
+                        horizontal_alignment=ft.CrossAxisAlignment.CENTER,
+                    )
                 )
             else:
                 bar = ft.Container(
@@ -1039,15 +1154,22 @@ class ForecastBarChart(ft.Column):
                 if over_cap
                 else ""
             )
-            noun = "card" if item.due_count == 1 else "cards"
-            tip = f"{day_title}\n{item.due_count} {noun} due{cap_suffix}"
+            if item.planned_new_count > 0:
+                tip = (
+                    f"{day_title}\n"
+                    f"{item.due_count} due · {item.planned_new_count} planned new "
+                    f"(Total: {day_total}){cap_suffix}"
+                )
+            else:
+                noun = "card" if item.due_count == 1 else "cards"
+                tip = f"{day_title}\n{item.due_count} {noun} due{cap_suffix}"
 
             bar_cols.append(
                 ft.Container(
                     content=ft.Column(
                         [
                             ft.Text(
-                                str(item.due_count) if item.due_count > 0 else "",
+                                str(day_total) if day_total > 0 else "",
                                 size=9,
                                 color=colors["warn"] if over_cap else colors["muted"],
                                 text_align=ft.TextAlign.CENTER,
@@ -1119,40 +1241,70 @@ class ForecastBarChart(ft.Column):
             )
         )
 
-        if total_due > 0:
-            peak = max(days, key=lambda d: d.due_count)
+        if total_due > 0 or total_planned_new > 0:
+            peak = max(days, key=lambda d: d.due_count + d.planned_new_count)
+            peak_total = peak.due_count + peak.planned_new_count
             peak_label = "Tomorrow" if peak == days[0] else peak.day.strftime("%b %d")
-            noun = "card" if total_due == 1 else "cards"
-            caption = (
-                f"{total_due} {noun} due over {len(days)} days · "
-                f"Peak: {peak_label} ({peak.due_count})"
-            )
+            if total_planned_new > 0:
+                remaining_after = max(0, self._upcoming_new_total - total_planned_new)
+                buffer_note = f" (+{remaining_after} later)" if remaining_after > 0 else ""
+                caption = (
+                    f"{total_due} due · {total_planned_new} planned new{buffer_note} "
+                    f"over {len(days)} days · Peak: {peak_label} ({peak_total})"
+                )
+            else:
+                noun = "card" if total_due == 1 else "cards"
+                caption = (
+                    f"{total_due} {noun} due over {len(days)} days · "
+                    f"Peak: {peak_label} ({peak.due_count})"
+                )
         else:
             caption = f"No flashcards scheduled in the next {len(days)} days."
 
+        body_controls: list[ft.Control] = [
+            ft.Container(
+                width=self._chart_width,
+                alignment=ft.Alignment.CENTER,
+                content=ft.Column(
+                    [
+                        ft.Stack(controls=stack_layers, width=plot_width, height=stage_h),
+                        ft.Row(controls=x_labels, spacing=0, width=plot_width),
+                    ],
+                    spacing=4,
+                    tight=True,
+                    width=plot_width,
+                ),
+            ),
+        ]
+        if total_planned_new > 0:
+            body_controls.append(
+                ft.Row(
+                    [
+                        _legend_item(colors["good"], "Due"),
+                        _legend_item(
+                            colors["new_forecast_border"],
+                            "Planned new",
+                            outlined=True,
+                            fill_color=colors["new_forecast_fill"],
+                        ),
+                    ],
+                    spacing=10,
+                    alignment=ft.MainAxisAlignment.CENTER,
+                    width=self._chart_width,
+                )
+            )
+        body_controls.append(
+            ft.Text(
+                caption,
+                size=12,
+                color=colors["muted"],
+                text_align=ft.TextAlign.CENTER,
+                width=self._chart_width,
+            )
+        )
+
         self._body.content = ft.Column(
-            [
-                ft.Container(
-                    width=self._chart_width,
-                    alignment=ft.Alignment.CENTER,
-                    content=ft.Column(
-                        [
-                            ft.Stack(controls=stack_layers, width=plot_width, height=stage_h),
-                            ft.Row(controls=x_labels, spacing=0, width=plot_width),
-                        ],
-                        spacing=4,
-                        tight=True,
-                        width=plot_width,
-                    ),
-                ),
-                ft.Text(
-                    caption,
-                    size=12,
-                    color=colors["muted"],
-                    text_align=ft.TextAlign.CENTER,
-                    width=self._chart_width,
-                ),
-            ],
+            body_controls,
             spacing=6,
             tight=True,
             width=self._chart_width,

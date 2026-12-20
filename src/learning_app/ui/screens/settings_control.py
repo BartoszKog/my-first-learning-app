@@ -700,6 +700,13 @@ class SettingsControl(RoutableScreenMixin, ft.Column):
             on_change=self.on_daily_review_limit_change,
             width=self._content_width,
         )
+        self.review_limit_warning_text = ft.Text(
+            "",
+            size=13,
+            width=self._content_width,
+            visible=False,
+        )
+        self._refresh_review_limit_warning()
         self.demo_description = ft.Text(
             "Add sample learning sets so you can try the app quickly.",
             size=14,
@@ -766,6 +773,7 @@ class SettingsControl(RoutableScreenMixin, ft.Column):
                 self.review_description,
                 self.daily_new_limit_slider,
                 self.daily_review_limit_slider,
+                self.review_limit_warning_text,
             ],
             spacing=16,
             width=self._content_width,
@@ -843,6 +851,26 @@ class SettingsControl(RoutableScreenMixin, ft.Column):
         if control_is_on_page(self.tts_speakers_definitions_preview):
             self.tts_speakers_definitions_preview.update()
 
+    def _refresh_review_limit_warning(self) -> None:
+        new_limit = int(ReviewPreferences.daily_new_limit)
+        review_limit = int(ReviewPreferences.daily_review_limit)
+        exceeds = new_limit > review_limit
+        self.review_limit_warning_text.visible = exceeds
+        self.review_limit_warning_text.color = (
+            ft.Colors.AMBER_300 if AppTheme.is_dark_mode() else ft.Colors.ORANGE_800
+        )
+        if exceeds:
+            self.review_limit_warning_text.value = (
+                f"Daily new cards ({new_limit}) exceeds your daily review limit "
+                f"({review_limit}). Daily sessions are capped at {review_limit} "
+                f"total cards, so at most {review_limit} new cards can appear in "
+                "a daily review."
+            )
+        else:
+            self.review_limit_warning_text.value = ""
+        if control_is_on_page(self.review_limit_warning_text):
+            self.review_limit_warning_text.update()
+
     def apply_layout(self, metrics: LayoutMetrics | None = None):
         metrics = self.resolve_layout_metrics(metrics)
 
@@ -860,6 +888,7 @@ class SettingsControl(RoutableScreenMixin, ft.Column):
             self.learning_heading,
             self.review_heading,
             self.review_description,
+            self.review_limit_warning_text,
             self.demo_description,
             self.retry_until_correct_description,
             self.retry_heading,
@@ -923,6 +952,7 @@ class SettingsControl(RoutableScreenMixin, ft.Column):
         page.run_task(self._save_theme_mode, theme_mode_value)
         AppTheme.sync_from_page(page)
         AppTheme.apply_to_page(page)
+        self._refresh_review_limit_warning()
         page.update()
         self.background_shade_slider.update_slider_position()
 
@@ -1008,6 +1038,7 @@ class SettingsControl(RoutableScreenMixin, ft.Column):
     def on_daily_new_limit_change(self, limit: int):
         limit = int(limit)
         ReviewPreferences.daily_new_limit = limit
+        self._refresh_review_limit_warning()
         page = self._get_page()
         if page is not None:
             page.run_task(ReviewPreferences.save_daily_new_limit, limit)
@@ -1015,6 +1046,7 @@ class SettingsControl(RoutableScreenMixin, ft.Column):
     def on_daily_review_limit_change(self, limit: int):
         limit = int(limit)
         ReviewPreferences.daily_review_limit = limit
+        self._refresh_review_limit_warning()
         page = self._get_page()
         if page is not None:
             page.run_task(ReviewPreferences.save_daily_review_limit, limit)
@@ -1150,6 +1182,7 @@ class SettingsControl(RoutableScreenMixin, ft.Column):
         daily_review.label.value = daily_review._format_label(
             ReviewPreferences.daily_review_limit
         )
+        self._refresh_review_limit_warning()
         self._refresh_speakers_preview()
         self.update_if_mounted()
 
@@ -1162,6 +1195,7 @@ class SettingsControl(RoutableScreenMixin, ft.Column):
             page.theme_mode = AppTheme.theme_mode
         if getattr(page, "views", None) is not None:
             AppTheme.apply_to_page(page)
+        self._refresh_review_limit_warning()
         update = getattr(page, "update", None)
         if callable(update):
             update()

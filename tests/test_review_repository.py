@@ -581,3 +581,218 @@ def test_review_progress_stats_streaks_maturity_and_14_day_forecast():
     assert stats_empty.longest_streak == 0
     assert stats_empty.retention_30d.retention_rate is None
 
+
+def test_auto_enrolled_cards_respect_daily_new_limit_and_never_displace_due_reviews():
+    from learning_app.data.review_service import enroll_card_if_known
+
+    today = date(2026, 12, 18)
+    yesterday = today - timedelta(days=1)
+    file_name = "AutoCap_definitions.csv"
+    # 3 real due cards + 5 auto-enrolled yesterday + 4 pre-existing Known + 1 auto-enrolled today
+    rows = [_definition_row(f"word{i:02d}", f"def{i:02d}", known=True) for i in range(13)]
+    frame = _create_definitions_set(file_name, "AutoCap", rows)
+
+    due_ids = [str(frame.loc[i, CARD_ID_COLUMN]) for i in range(3)]
+    auto_ready_ids = [str(frame.loc[i, CARD_ID_COLUMN]) for i in range(3, 8)]
+    preexisting_ids = [str(frame.loc[i, CARD_ID_COLUMN]) for i in range(8, 12)]
+    auto_today_id = str(frame.loc[12, CARD_ID_COLUMN])
+
+    for card_id in due_ids:
+        record_review_grade(card_id, ReviewRating.GOOD, today=yesterday, is_new_enrollment=True)
+
+    with Session(get_engine()) as session:
+        for card_id in auto_ready_ids:
+            card = session.get(Card, card_id)
+            assert card is not None
+            enroll_card_if_known(session, card, today=yesterday)
+        card_today = session.get(Card, auto_today_id)
+        assert card_today is not None
+        enroll_card_if_known(session, card_today, today=today)
+        session.commit()
+
+    # With daily_review_limit=5, daily_new_limit=3: 3 due + 2 auto-enrolled fit; none of the due cards are displaced
+    tight_summary = get_review_dashboard_summary(
+        today=today,
+        daily_new_limit=3,
+        daily_review_limit=5,
+    )
+    assert tight_summary.due_today_total == 3
+    assert tight_summary.new_known_available == 9  # 5 auto-ready + 4 pre-existing (excludes auto_today_id)
+    assert tight_summary.today_due_count == 3
+    assert tight_summary.today_new_count == 2
+    assert tight_summary.today_queue_count == 5
+    assert tight_summary.extra_due_available == 0
+    assert tight_summary.extra_new_available == 7
+    assert tight_summary.due_tomorrow_total == 3  # Only real reviewed cards, not never-reviewed auto-enrolled
+
+    tight_queue = build_review_queue(today=today, daily_new_limit=3, daily_review_limit=5)
+    assert len(tight_queue) == 5
+    assert [item.card_id for item in tight_queue[:3]] == due_ids
+    assert all(not item.is_first_review for item in tight_queue[:3])
+    assert [item.card_id for item in tight_queue[3:]] == auto_ready_ids[:2]
+    assert all(item.has_existing_review and item.is_first_review for item in tight_queue[3:])
+
+    # With daily_review_limit=10, daily_new_limit=3: auto-enrolled cards are still capped at 3 (not all 5)
+    capped_summary = get_review_dashboard_summary(
+        today=today,
+        daily_new_limit=3,
+        daily_review_limit=10,
+    )
+    assert capped_summary.today_due_count == 3
+    assert capped_summary.today_new_count == 3
+    assert capped_summary.today_queue_count == 6
+    assert capped_summary.extra_new_available == 6
+
+    capped_queue = build_review_queue(today=today, daily_new_limit=3, daily_review_limit=10)
+    assert [item.card_id for item in capped_queue] == due_ids + auto_ready_ids[:3]
+
+    # extra_mode="due" serves only real due reviews; extra_mode="new" serves auto-enrolled before pre-existing Known
+    extra_due = build_review_queue(
+        today=today,
+        daily_new_limit=10,
+        daily_review_limit=10,
+        extra_mode="due",
+    )
+    assert [item.card_id for item in extra_due] == due_ids
+
+    extra_new = build_review_queue(
+        today=today,
+        daily_new_limit=10,
+        daily_review_limit=10,
+        extra_mode="new",
+    )
+    assert [item.card_id for item in extra_new] == auto_ready_ids + preexisting_ids
+
+    # Set status and progress forecast also separate never-reviewed auto-enrolled cards from due reviews
+    statuses = {s.file_name: s for s in list_sets_review_status(today=today)}
+    assert statuses[file_name].due_count == 3
+    assert statuses[file_name].new_known_count == 9
+
+    stats = get_review_progress_stats(today=today, daily_review_limit=10)
+    assert stats.maturity.new_count == 10  # 5 auto-ready + 4 pre-existing + 1 auto-today
+    assert stats.forecast_days[0].due_count == 3
+
+    # First grade of an auto-enrolled card counts toward new_enrolled_today, and undo reverts it cleanly
+    token, _state, _requeue = record_review_grade(
+        auto_ready_ids[0],
+        ReviewRating.GOOD,
+        today=today,
+        is_new_enrollment=False,
+    )
+    after_grade = get_review_dashboard_summary(today=today, daily_new_limit=3, daily_review_limit=10)
+    assert after_grade.reviewed_today == 1
+    assert after_grade.new_enrolled_today == 1
+    assert after_grade.today_new_count == 2
+    assert after_grade.due_tomorrow_total == 4
+
+    undo_review_grade(token)
+    after_undo = get_review_dashboard_summary(today=today, daily_new_limit=3, daily_review_limit=10)
+    assert after_undo.reviewed_today == 0
+    assert after_undo.new_enrolled_today == 0
+    assert after_undo.today_new_count == 3
+    assert after_undo.due_tomorrow_total == 3
+
+
+def test_upcoming_new_card_projection_multi_day_and_unlearned_source_counts():
+    from learning_app.data.review_service import enroll_card_if_known
+
+    today = date(2026, 12, 18)
+    yesterday = today - timedelta(days=1)
+
+    # Included set: 24 Known cards + 2 unlearned cards
+    included_rows = [
+        _definition_row(f"inc_known_{i:02d}", f"def_k_{i:02d}", known=True)
+        for i in range(24)
+    ] + [
+        _definition_row("inc_unlearned_0", "def_u_0", known=False),
+        _definition_row("inc_unlearned_1", "def_u_1", known=False),
+    ]
+    inc_frame = _create_definitions_set("ForecastInc_definitions.csv", "ForecastInc", included_rows)
+
+    # Excluded set: 1 Known unenrolled, 1 unlearned, 1 already reviewed (should NOT count as new/unlearned)
+    excluded_rows = [
+        _definition_row("exc_known", "def_ek", known=True),
+        _definition_row("exc_unlearned", "def_eu", known=False),
+        _definition_row("exc_reviewed", "def_er", known=True),
+    ]
+    exc_frame = _create_definitions_set("ForecastExc_definitions.csv", "ForecastExc", excluded_rows)
+    exc_reviewed_id = str(exc_frame.loc[2, CARD_ID_COLUMN])
+    record_review_grade(exc_reviewed_id, ReviewRating.GOOD, today=yesterday, is_new_enrollment=True)
+    set_learning_set_include_in_reviews("ForecastExc_definitions.csv", False)
+
+    # 8 cards reviewed yesterday -> due today (and still due tomorrow until reviewed)
+    for i in range(8):
+        card_id = str(inc_frame.loc[i, CARD_ID_COLUMN])
+        record_review_grade(card_id, ReviewRating.GOOD, today=yesterday, is_new_enrollment=True)
+
+    # 3 cards auto-enrolled today -> due tomorrow (never reviewed yet)
+    with Session(get_engine()) as session:
+        for i in range(8, 11):
+            card = session.get(Card, str(inc_frame.loc[i, CARD_ID_COLUMN]))
+            assert card is not None
+            enroll_card_if_known(session, card, today=today)
+        session.commit()
+
+    # Remaining 13 Known cards (indices 11..23) are pre-existing Known available today.
+    # With daily_review_limit=10, daily_new_limit=5:
+    # Today: 8 due + 2 new fit in today's cap (10).
+    # Today's extra_new_available = 13 - 2 = 11 (the 2 in today's queue are NOT double-counted).
+    # Tomorrow new pool = 11 (extra_new_available) + 3 (auto-enrolled today) = 14.
+    # Tomorrow due = 8 -> free_slots = 10 - 8 = 2 -> planned_new_tomorrow = min(14, 5, 2) = 2.
+    # Day +2 due = 0 -> free_slots = 10 -> planned_new = min(12, 5, 10) = 5.
+    # Day +3 due = 0 -> free_slots = 10 -> planned_new = min(7, 5, 10) = 5.
+    # Day +4 due = 0 -> free_slots = 10 -> planned_new = min(2, 5, 10) = 2.
+    # Day +5..+14 -> planned_new = 0.
+    summary = get_review_dashboard_summary(
+        today=today,
+        daily_new_limit=5,
+        daily_review_limit=10,
+    )
+    assert summary.today_due_count == 8
+    assert summary.today_new_count == 2
+    assert summary.extra_new_available == 11
+    assert summary.upcoming_new_total == 14
+    assert summary.due_tomorrow_total == 8
+    assert summary.planned_new_tomorrow == 2
+    assert summary.unlearned_in_included_sets == 2
+    assert summary.excluded_sets_new_or_unlearned == 2  # exc_known + exc_unlearned (not exc_reviewed)
+
+    stats = get_review_progress_stats(
+        today=today,
+        daily_new_limit=5,
+        daily_review_limit=10,
+    )
+    assert stats.daily_new_limit == 5
+    assert stats.upcoming_new_total == 14
+    assert stats.weekly_bars[-1].is_tomorrow is True
+    assert stats.weekly_bars[-1].due_forecast == 8
+    assert stats.weekly_bars[-1].new_forecast == 2
+
+    planned_seq = [day.planned_new_count for day in stats.forecast_days]
+    assert planned_seq[:5] == [2, 5, 5, 2, 0]
+    assert sum(planned_seq) == 14
+
+    # When due_tomorrow >= daily_review_limit (e.g. review_limit=6), tomorrow gets 0 planned new
+    # and the entire upcoming pool shifts to later days without losing cards
+    over_cap_summary = get_review_dashboard_summary(
+        today=today,
+        daily_new_limit=5,
+        daily_review_limit=6,
+    )
+    assert over_cap_summary.today_new_count == 0
+    assert over_cap_summary.extra_new_available == 13
+    assert over_cap_summary.upcoming_new_total == 16  # 13 extra + 3 auto-enrolled today
+    assert over_cap_summary.planned_new_tomorrow == 0
+
+    over_cap_stats = get_review_progress_stats(
+        today=today,
+        daily_new_limit=5,
+        daily_review_limit=6,
+    )
+    assert over_cap_stats.weekly_bars[-1].due_forecast == 8
+    assert over_cap_stats.weekly_bars[-1].new_forecast == 0
+    assert [d.planned_new_count for d in over_cap_stats.forecast_days[:5]] == [0, 5, 5, 5, 1]
+    assert sum(d.planned_new_count for d in over_cap_stats.forecast_days) == 16
+
+
+

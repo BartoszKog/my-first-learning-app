@@ -450,3 +450,61 @@ async def test_restore_defaults_when_already_default_has_no_undo(
     assert snack.action is None
     assert snack.on_action is None
     assert snack.persist is None
+
+
+async def test_settings_review_limit_warning_updates_on_sliders_and_restore_defaults(
+    restore_settings_preferences, monkeypatch
+):
+    from learning_app.ui.layout_metrics import LayoutMetrics
+    from learning_app.ui.screens.settings_control import SettingsControl
+
+    _patch_storage(monkeypatch)
+    _apply_saved_defaults()
+    page, _view = _page(ft.ThemeMode.DARK)
+    page.run_task = lambda fn, *args: None
+    screen = SettingsControl(page)
+
+    # Default (15 <= 50): warning hidden
+    assert screen.review_limit_warning_text.visible is False
+    assert screen.review_limit_warning_text.value == ""
+
+    # Lower daily review limit below daily new limit (15 > 10): warning visible
+    screen.on_daily_review_limit_change(10)
+    assert screen.review_limit_warning_text.visible is True
+    assert "15" in screen.review_limit_warning_text.value
+    assert "10" in screen.review_limit_warning_text.value
+
+    # Lower daily new limit to match (10 <= 10): warning hides
+    screen.on_daily_new_limit_change(10)
+    assert screen.review_limit_warning_text.visible is False
+
+    # Raise daily new limit above daily review limit (30 > 10): warning visible
+    screen.on_daily_new_limit_change(30)
+    assert screen.review_limit_warning_text.visible is True
+    assert "30" in screen.review_limit_warning_text.value
+    assert "10" in screen.review_limit_warning_text.value
+
+    # Layout updates warning width alongside other settings controls
+    screen.apply_layout(
+        LayoutMetrics(
+            viewport_width=800,
+            viewport_height=600,
+            body_width=400,
+            form_width=400,
+            settings_width=420,
+            content_height=500,
+            breakpoint="normal",
+        )
+    )
+    assert screen.review_limit_warning_text.width == 420
+
+    # Restore defaults (15 <= 50) hides warning; Undo brings back (30 > 10) warning
+    await screen.on_restore_defaults_click(SimpleNamespace())
+    assert screen.review_limit_warning_text.visible is False
+
+    snack = page.dialogs[-1]
+    await snack.on_action(None)
+    assert screen.review_limit_warning_text.visible is True
+    assert "30" in screen.review_limit_warning_text.value
+    assert "10" in screen.review_limit_warning_text.value
+

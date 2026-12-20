@@ -773,3 +773,347 @@ def test_daily_review_tile_and_hub_show_capped_queue_and_waiting_counts():
     assert "5 new waiting beyond your daily cap" in hub.summary_subtitle.value
 
 
+def test_review_hub_and_session_tomorrow_forecast_and_empty_buffer_hints(monkeypatch):
+    from learning_app.data.review_service import (
+        ReviewDashboardSummary,
+        set_learning_set_include_in_reviews,
+    )
+    from learning_app.ui.app_chrome import AppChrome
+    from learning_app.ui.route_paths import HOME_ROUTE, REVIEW_SETS_ROUTE
+    from learning_app.ui.screens import review_hub_control as hub_mod
+    from learning_app.ui.screens.review_hub_control import format_tomorrow_forecast
+
+    def _summary(**overrides) -> ReviewDashboardSummary:
+        base = {
+            "due_today_total": 0,
+            "new_known_available": 0,
+            "reviewed_today": 0,
+            "new_enrolled_today": 0,
+            "today_queue_count": 0,
+            "extra_available_count": 0,
+            "total_in_reviews": 10,
+            "total_excluded": 0,
+            "included_sets_count": 1,
+            "total_sets_count": 1,
+        }
+        base.update(overrides)
+        return ReviewDashboardSummary(**base)
+
+    # 1. Tomorrow forecast formatting across all variants
+    msg_over, over = format_tomorrow_forecast(
+        _summary(
+            due_tomorrow_total=12,
+            daily_review_limit=10,
+            daily_new_limit=5,
+            planned_new_tomorrow=0,
+            upcoming_new_total=4,
+        )
+    )
+    assert over is True
+    assert "Due tomorrow: 12 / 10 daily limit — over cap; extra cards will roll over" == msg_over
+
+    msg_capped, over = format_tomorrow_forecast(
+        _summary(
+            due_tomorrow_total=8,
+            daily_review_limit=10,
+            daily_new_limit=5,
+            planned_new_tomorrow=2,
+            upcoming_new_total=9,
+        )
+    )
+    assert over is False
+    assert msg_capped == "Tomorrow: 8 due + 2 new (10 / 10 daily limit) · new cards capped by daily limit"
+
+    msg_buffered, over = format_tomorrow_forecast(
+        _summary(
+            due_tomorrow_total=3,
+            daily_review_limit=10,
+            daily_new_limit=5,
+            planned_new_tomorrow=5,
+            upcoming_new_total=12,
+        )
+    )
+    assert over is False
+    assert msg_buffered == "Tomorrow: 3 due + 5 new (8 / 10 daily limit) · 12 new queued"
+
+    msg_exact, over = format_tomorrow_forecast(
+        _summary(
+            due_tomorrow_total=4,
+            daily_review_limit=10,
+            daily_new_limit=5,
+            planned_new_tomorrow=3,
+            upcoming_new_total=3,
+        )
+    )
+    assert over is False
+    assert msg_exact == "Tomorrow: 4 due + 3 new (7 / 10 daily limit)"
+
+    msg_due_only, over = format_tomorrow_forecast(
+        _summary(
+            due_tomorrow_total=4,
+            daily_review_limit=10,
+            daily_new_limit=5,
+            planned_new_tomorrow=0,
+            upcoming_new_total=0,
+        )
+    )
+    assert over is False
+    assert msg_due_only == "Due tomorrow: 4 / 10 daily limit"
+
+    # 2. Contextual empty-new-buffer hints in ReviewHubControl and ReviewSessionControl
+    today = local_review_day()
+    rows = [
+        {
+            WordDefinitions.DEFINITION.value: "def known",
+            WordDefinitions.WORD.value: "known0",
+            EXAMPLE_SENTENCE_COLUMN: "",
+            StatsColumns.CORRECT_ANSWERS.value: 2,
+            StatsColumns.GOOD_ANSWER.value: True,
+            StatsColumns.GOOD_ANSWERS_IN_A_ROW.value: True,
+            StatsColumns.WORD_TO_LEARN.value: False,
+            CHECKS_COLUMN: 2,
+        },
+        {
+            WordDefinitions.DEFINITION.value: "def unlearned",
+            WordDefinitions.WORD.value: "unlearned0",
+            EXAMPLE_SENTENCE_COLUMN: "",
+            StatsColumns.CORRECT_ANSWERS.value: 0,
+            StatsColumns.GOOD_ANSWER.value: False,
+            StatsColumns.GOOD_ANSWERS_IN_A_ROW.value: False,
+            StatsColumns.WORD_TO_LEARN.value: True,
+            CHECKS_COLUMN: 0,
+        },
+    ]
+    save_set(pd.DataFrame(rows), "HintInc_definitions.csv")
+    add_new_file("HintInc_definitions.csv", "HintInc", "")
+    frame = load_set("HintInc_definitions.csv")
+    # Grade the single Known card today so today's queue and upcoming new pool are both 0
+    record_review_grade(
+        str(frame.loc[0, CARD_ID_COLUMN]),
+        ReviewRating.GOOD,
+        today=today,
+        is_new_enrollment=True,
+    )
+
+    prev_appbar = AppChrome._appbar
+    prev_bottom = AppChrome._bottom_appbar
+    AppChrome._appbar = ft.AppBar()
+    AppChrome._bottom_appbar = ft.BottomAppBar()
+    page = SimpleNamespace(
+        on_keyboard_event=None,
+        update=lambda: None,
+        show_dialog=lambda d: None,
+        width=800,
+        height=600,
+        window=SimpleNamespace(width=800, height=600),
+        platform=None,
+        route=REVIEW_SESSION_ROUTE,
+        padding=None,
+        views=[],
+    )
+    AppSession.set_page(page)
+
+    navigated: list[str] = []
+    pushed: list[str] = []
+    monkeypatch.setattr(hub_mod, "navigate_to", lambda p, route: navigated.append(route))
+    monkeypatch.setattr(hub_mod, "push_view", lambda p, route, **kw: pushed.append(route))
+
+    try:
+        # State A: unlearned words in included set -> Learning sets CTA
+        hub = ReviewHubControl(page=page)
+        assert hub.no_new_cards_hint_row.visible is True
+        assert "Practice a learning set" in hub.no_new_cards_hint_text.value
+        assert hub.no_new_cards_action_button.visible is True
+        assert hub.no_new_cards_action_button.content == "Learning sets"
+        hub.on_no_new_cards_action_click(SimpleNamespace(page=page))
+        assert navigated == [HOME_ROUTE]
+
+        session_a = ReviewSessionControl(page=page, width=360)
+        assert session_a.summary_container.visible is True
+        assert session_a.no_new_cards_hint_text is not None
+        assert "practice a learning set" in session_a.no_new_cards_hint_text.value
+
+        # State B: all words in included set are in SRS, excluded set has unlearned/new -> Choose sets CTA
+        record_review_grade(
+            str(frame.loc[1, CARD_ID_COLUMN]),
+            ReviewRating.GOOD,
+            today=today,
+            is_new_enrollment=True,
+        )
+        excl_rows = [
+            {
+                WordDefinitions.DEFINITION.value: "def exc",
+                WordDefinitions.WORD.value: "exc0",
+                EXAMPLE_SENTENCE_COLUMN: "",
+                StatsColumns.CORRECT_ANSWERS.value: 0,
+                StatsColumns.GOOD_ANSWER.value: False,
+                StatsColumns.GOOD_ANSWERS_IN_A_ROW.value: False,
+                StatsColumns.WORD_TO_LEARN.value: True,
+                CHECKS_COLUMN: 0,
+            }
+        ]
+        save_set(pd.DataFrame(excl_rows), "HintExc_definitions.csv")
+        add_new_file("HintExc_definitions.csv", "HintExc", "")
+        set_learning_set_include_in_reviews("HintExc_definitions.csv", False)
+
+        hub.refresh_content()
+        assert hub.no_new_cards_hint_row.visible is True
+        assert "Enable more sets" in hub.no_new_cards_hint_text.value
+        assert hub.no_new_cards_action_button.visible is True
+        assert hub.no_new_cards_action_button.content == "Choose sets"
+        hub.on_no_new_cards_action_click(SimpleNamespace(page=page))
+        assert pushed == [REVIEW_SETS_ROUTE]
+
+        session_b = ReviewSessionControl(page=page, width=360)
+        assert session_b.no_new_cards_hint_text is not None
+        assert "enable more sets" in session_b.no_new_cards_hint_text.value
+
+        # State C: include excluded set and enroll its card -> all words in SRS -> positive note, no button
+        set_learning_set_include_in_reviews("HintExc_definitions.csv", True)
+        exc_frame = load_set("HintExc_definitions.csv")
+        record_review_grade(
+            str(exc_frame.loc[0, CARD_ID_COLUMN]),
+            ReviewRating.GOOD,
+            today=today,
+            is_new_enrollment=True,
+        )
+        hub.refresh_content()
+        assert hub.no_new_cards_hint_row.visible is True
+        assert "All words from your sets are already in daily reviews." in hub.no_new_cards_hint_text.value
+        assert hub.no_new_cards_action_button.visible is False
+
+        session_c = ReviewSessionControl(page=page, width=360)
+        assert session_c.no_new_cards_hint_text is not None
+        assert "All words from your sets are already in daily reviews." in session_c.no_new_cards_hint_text.value
+
+        # State D: adding a new Known card hides the empty-buffer hint
+        extra_rows = [
+            {
+                WordDefinitions.DEFINITION.value: "def fresh",
+                WordDefinitions.WORD.value: "fresh0",
+                EXAMPLE_SENTENCE_COLUMN: "",
+                StatsColumns.CORRECT_ANSWERS.value: 2,
+                StatsColumns.GOOD_ANSWER.value: True,
+                StatsColumns.GOOD_ANSWERS_IN_A_ROW.value: True,
+                StatsColumns.WORD_TO_LEARN.value: False,
+                CHECKS_COLUMN: 2,
+            }
+        ]
+        save_set(pd.DataFrame(extra_rows), "HintFresh_definitions.csv")
+        add_new_file("HintFresh_definitions.csv", "HintFresh", "")
+        hub.refresh_content()
+        assert hub.no_new_cards_hint_row.visible is False
+    finally:
+        AppChrome._appbar = prev_appbar
+        AppChrome._bottom_appbar = prev_bottom
+
+
+def test_review_charts_stacked_due_and_planned_new_bars_and_legends():
+    from datetime import date
+
+    from learning_app.data.review_service import DailyActivityPoint, ForecastDay
+    from learning_app.ui.components.review_charts import ForecastBarChart, _palette
+
+    day0 = date(2026, 12, 18)
+    colors = _palette()
+
+    # WeeklyReviewBarChart with planned new on Tomorrow
+    bars_with_new = (
+        DailyActivityPoint(day=day0 - timedelta(days=1), good_count=3, review_cards=3),
+        DailyActivityPoint(day=day0, is_today=True, good_count=2, new_cards=1, review_cards=1),
+        DailyActivityPoint(
+            day=day0 + timedelta(days=1),
+            is_tomorrow=True,
+            due_forecast=4,
+            new_forecast=6,
+        ),
+    )
+    weekly = WeeklyReviewBarChart(bars_with_new, daily_review_limit=10, width=340)
+    assert weekly._bar_value(bars_with_new[-1]) == 10
+    tip = weekly._bar_tooltip(bars_with_new[-1])
+    assert "Due: 4 · Planned new: 6 (Total: 10 / 10 daily limit)" in tip
+    # Ratings mode: 4 ratings + Due tomorrow + Planned new = 6 legend items
+    assert len(weekly.legend_row.controls) == 6
+    # Type mode: New + Review + Due tomorrow + Planned new = 4 legend items
+    weekly.set_mode(WeeklyReviewBarChart.MODE_TYPE)
+    assert len(weekly.legend_row.controls) == 4
+    # Tomorrow bar is a 2-segment stacked Column and NOT colored with warn (due=4 <= limit=10)
+    plot_col = weekly.plot_holder.content.content
+    bar_stack = plot_col.controls[0]
+    bars_row = bar_stack.controls[-1]
+    tomorrow_col = bars_row.controls[-1].content
+    tomorrow_label = tomorrow_col.controls[0]
+    tomorrow_bar = tomorrow_col.controls[1]
+    assert tomorrow_label.value == "10"
+    assert tomorrow_label.color != colors["warn"]
+    assert isinstance(tomorrow_bar, ft.Column)
+    assert len(tomorrow_bar.controls) == 2
+
+    # When Tomorrow has no planned new cards, legend omits Planned new
+    bars_due_only = (
+        bars_with_new[0],
+        bars_with_new[1],
+        DailyActivityPoint(
+            day=day0 + timedelta(days=1),
+            is_tomorrow=True,
+            due_forecast=12,
+            new_forecast=0,
+        ),
+    )
+    weekly.set_data(bars_due_only, daily_review_limit=10)
+    assert len(weekly.legend_row.controls) == 3  # Type mode without Planned new
+    tomorrow_col_over = weekly.plot_holder.content.content.controls[0].controls[-1].controls[-1].content
+    assert tomorrow_col_over.controls[0].color == colors["warn"]
+
+    # ForecastBarChart with stacked bars, over-cap day, and buffer beyond 14 days
+    forecast_days = tuple(
+        ForecastDay(
+            day=day0 + timedelta(days=offset),
+            due_count=12 if offset == 1 else (4 if offset == 2 else 0),
+            planned_new_count=0 if offset == 1 else (6 if offset == 2 else (5 if offset == 3 else 0)),
+        )
+        for offset in range(1, 15)
+    )
+    chart = ForecastBarChart(
+        forecast_days,
+        daily_review_limit=10,
+        upcoming_new_total=15,
+        width=360,
+    )
+    # Body has: plot wrapper + legend row + caption text
+    body_col = chart._body.content
+    assert len(body_col.controls) == 3
+    caption_text = body_col.controls[-1].value
+    assert "16 due · 11 planned new (+4 later) over 14 days" in caption_text
+
+    forecast_bars_row = body_col.controls[0].content.controls[0].controls[-1]
+    day1_cell = forecast_bars_row.controls[0]
+    day2_cell = forecast_bars_row.controls[1]
+    day3_cell = forecast_bars_row.controls[2]
+
+    # Day 1: due=12 > 10 -> over cap warning
+    assert "over 10 cap" in day1_cell.tooltip
+    assert day1_cell.content.controls[0].color == colors["warn"]
+
+    # Day 2: due=4 + planned_new=6 = 10 == limit -> stacked Column, NOT over cap
+    assert "4 due · 6 planned new (Total: 10)" in day2_cell.tooltip
+    assert "over 10 cap" not in day2_cell.tooltip
+    assert day2_cell.content.controls[0].color != colors["warn"]
+    assert isinstance(day2_cell.content.controls[1], ft.Column)
+    assert len(day2_cell.content.controls[1].controls) == 2
+
+    # Day 3: due=0 + planned_new=5 -> single container segment with tooltip
+    assert "0 due · 5 planned new (Total: 5)" in day3_cell.tooltip
+    assert isinstance(day3_cell.content.controls[1], ft.Container)
+
+    # ForecastBarChart without planned new cards omits legend row
+    due_only_days = tuple(
+        ForecastDay(day=day0 + timedelta(days=offset), due_count=2 if offset == 1 else 0)
+        for offset in range(1, 15)
+    )
+    chart.set_data(due_only_days, daily_review_limit=10, upcoming_new_total=0)
+    assert len(chart._body.content.controls) == 2
+    assert "2 cards due over 14 days" in chart._body.content.controls[-1].value
+
+
+

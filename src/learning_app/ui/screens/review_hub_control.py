@@ -15,9 +15,10 @@ from learning_app.ui.app_theme import AppTheme
 from learning_app.ui.components.review_charts import WeeklyReviewBarChart
 from learning_app.ui.layout_host import control_is_on_page
 from learning_app.ui.layout_metrics import LayoutMetrics
-from learning_app.ui.navigation import push_view
+from learning_app.ui.navigation import navigate_to, push_view
 from learning_app.ui.routable_screen import RoutableScreenMixin
 from learning_app.ui.route_paths import (
+    HOME_ROUTE,
     REVIEW_CARDS_ROUTE,
     REVIEW_SESSION_ROUTE,
     REVIEW_SETS_ROUTE,
@@ -26,6 +27,40 @@ from learning_app.ui.route_paths import (
 
 _MUTED_COLOR = ft.Colors.BLUE_GREY_400
 _CARD_PADDING = 14
+
+
+def format_tomorrow_forecast(summary) -> tuple[str, bool]:
+    """Return ``(message, is_over_cap)`` describing tomorrow's due and planned new cards."""
+    over_cap = summary.due_tomorrow_total > summary.daily_review_limit
+    if over_cap:
+        return (
+            (
+                f"Due tomorrow: {summary.due_tomorrow_total} / {summary.daily_review_limit} daily limit"
+                " — over cap; extra cards will roll over"
+            ),
+            True,
+        )
+    if summary.planned_new_tomorrow > 0:
+        total_tom = summary.due_tomorrow_total + summary.planned_new_tomorrow
+        msg = (
+            f"Tomorrow: {summary.due_tomorrow_total} due + "
+            f"{summary.planned_new_tomorrow} new "
+            f"({total_tom} / {summary.daily_review_limit} daily limit)"
+        )
+        capped_by_review_limit = (
+            total_tom >= summary.daily_review_limit
+            and summary.planned_new_tomorrow
+            < min(summary.upcoming_new_total, summary.daily_new_limit)
+        )
+        if capped_by_review_limit:
+            msg += " · new cards capped by daily limit"
+        elif summary.upcoming_new_total > summary.planned_new_tomorrow:
+            msg += f" · {summary.upcoming_new_total} new queued"
+        return msg, False
+    return (
+        f"Due tomorrow: {summary.due_tomorrow_total} / {summary.daily_review_limit} daily limit",
+        False,
+    )
 
 
 class ReviewHubControl(RoutableScreenMixin, ft.Column):
@@ -73,6 +108,30 @@ class ReviewHubControl(RoutableScreenMixin, ft.Column):
             width=max(0, width - 2 * _CARD_PADDING),
             visible=False,
         )
+        self._no_new_cards_action_target: str | None = None
+        self.no_new_cards_hint_text = ft.Text(
+            "",
+            size=12,
+            color=_MUTED_COLOR,
+            width=max(0, width - 2 * _CARD_PADDING),
+        )
+        self.no_new_cards_action_button = ft.TextButton(
+            content="Learning sets",
+            icon=ft.Icons.BOOK,
+            on_click=self.on_no_new_cards_action_click,
+            visible=False,
+        )
+        self.no_new_cards_hint_row = ft.Column(
+            [
+                self.no_new_cards_hint_text,
+                self.no_new_cards_action_button,
+            ],
+            spacing=2,
+            tight=True,
+            horizontal_alignment=ft.CrossAxisAlignment.START,
+            width=max(0, width - 2 * _CARD_PADDING),
+            visible=False,
+        )
         self.summary_card = ft.Container(
             content=ft.Column(
                 [
@@ -84,6 +143,7 @@ class ReviewHubControl(RoutableScreenMixin, ft.Column):
                     self.review_more_due_button,
                     self.review_more_new_button,
                     self.extra_new_warning_text,
+                    self.no_new_cards_hint_row,
                 ],
                 spacing=10,
                 width=max(0, width - 2 * _CARD_PADDING),
@@ -268,12 +328,13 @@ class ReviewHubControl(RoutableScreenMixin, ft.Column):
             f"Manually removed: {summary.total_excluded}"
         )
 
-        if summary.total_in_reviews > 0 or summary.due_tomorrow_total > 0:
-            over_cap = summary.due_tomorrow_total > summary.daily_review_limit
-            self.tomorrow_forecast_text.value = (
-                f"Due tomorrow: {summary.due_tomorrow_total} / {summary.daily_review_limit} daily limit"
-                + (" — over cap; extra cards will roll over" if over_cap else "")
-            )
+        if (
+            summary.total_in_reviews > 0
+            or summary.due_tomorrow_total > 0
+            or summary.planned_new_tomorrow > 0
+        ):
+            forecast_msg, over_cap = format_tomorrow_forecast(summary)
+            self.tomorrow_forecast_text.value = forecast_msg
             self.tomorrow_forecast_text.color = warning_color if over_cap else _MUTED_COLOR
             self.tomorrow_forecast_text.visible = True
         else:
@@ -318,6 +379,41 @@ class ReviewHubControl(RoutableScreenMixin, ft.Column):
         else:
             self.extra_new_warning_text.visible = False
 
+        if (
+            summary.total_in_reviews > 0
+            and summary.new_known_available == 0
+            and summary.upcoming_new_total == 0
+        ):
+            self.no_new_cards_hint_row.visible = True
+            if summary.unlearned_in_included_sets > 0:
+                self.no_new_cards_hint_text.value = (
+                    "No new cards queued for upcoming reviews. Practice a learning set "
+                    "to mark more words as Known."
+                )
+                self.no_new_cards_action_button.content = "Learning sets"
+                self.no_new_cards_action_button.icon = ft.Icons.BOOK
+                self.no_new_cards_action_button.visible = True
+                self._no_new_cards_action_target = "home"
+            elif summary.excluded_sets_new_or_unlearned > 0:
+                self.no_new_cards_hint_text.value = (
+                    "No new cards queued in included sets. Enable more sets to bring in "
+                    "additional cards."
+                )
+                self.no_new_cards_action_button.content = "Choose sets"
+                self.no_new_cards_action_button.icon = ft.Icons.CHECKLIST
+                self.no_new_cards_action_button.visible = True
+                self._no_new_cards_action_target = "sets"
+            else:
+                self.no_new_cards_hint_text.value = (
+                    "All words from your sets are already in daily reviews."
+                )
+                self.no_new_cards_action_button.visible = False
+                self._no_new_cards_action_target = None
+        else:
+            self.no_new_cards_hint_row.visible = False
+            self.no_new_cards_action_button.visible = False
+            self._no_new_cards_action_target = None
+
         self.sets_summary_text.value = (
             f"{summary.included_sets_count} of {summary.total_sets_count} sets included"
         )
@@ -325,7 +421,10 @@ class ReviewHubControl(RoutableScreenMixin, ft.Column):
             f"{summary.total_in_reviews} in reviews · {summary.total_excluded} removed"
         )
 
-        progress = get_review_progress_stats(daily_review_limit=summary.daily_review_limit)
+        progress = get_review_progress_stats(
+            daily_new_limit=summary.daily_new_limit,
+            daily_review_limit=summary.daily_review_limit,
+        )
         self._last_progress = progress
         if progress.current_streak > 0:
             day_noun = "day" if progress.current_streak == 1 else "days"
@@ -380,6 +479,15 @@ class ReviewHubControl(RoutableScreenMixin, ft.Column):
         if page is not None:
             push_view(page, REVIEW_STATS_ROUTE)
 
+    def on_no_new_cards_action_click(self, e=None) -> None:
+        page = getattr(e, "page", None) or self._get_page()
+        if page is None:
+            return
+        if self._no_new_cards_action_target == "home":
+            navigate_to(page, HOME_ROUTE)
+        elif self._no_new_cards_action_target == "sets":
+            push_view(page, REVIEW_SETS_ROUTE)
+
     def apply_layout(self, metrics: LayoutMetrics | None = None) -> None:
         metrics = self.resolve_layout_metrics(metrics)
         width = metrics.settings_width
@@ -391,6 +499,8 @@ class ReviewHubControl(RoutableScreenMixin, ft.Column):
         self.review_more_due_button.width = inner
         self.review_more_new_button.width = inner
         self.extra_new_warning_text.width = inner
+        self.no_new_cards_hint_text.width = inner
+        self.no_new_cards_hint_row.width = inner
         self.sets_card.width = width
         self.sets_card.content.width = inner
         self.cards_card.width = width

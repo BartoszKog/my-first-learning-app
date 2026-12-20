@@ -119,6 +119,7 @@ class ReviewSessionControl(RoutableScreenMixin, ft.Column):
         self._last_undo: _SessionUndoState | None = None
         self.current_card_status_label: str = ""
         self.tomorrow_forecast_text: ft.Text | None = None
+        self.no_new_cards_hint_text: ft.Text | None = None
         self.extra_new_warning_text: ft.Text | None = None
         self.continue_daily_button: ft.Button | None = None
         self.review_more_due_button: ft.Control | None = None
@@ -580,12 +581,16 @@ class ReviewSessionControl(RoutableScreenMixin, ft.Column):
                 )
             )
 
-        if summary.total_in_reviews > 0 or summary.due_tomorrow_total > 0:
-            over_cap = summary.due_tomorrow_total > summary.daily_review_limit
-            forecast_msg = (
-                f"Due tomorrow: {summary.due_tomorrow_total} / {summary.daily_review_limit} daily limit"
-                + (" — over cap; extra cards will roll over" if over_cap else "")
+        if (
+            summary.total_in_reviews > 0
+            or summary.due_tomorrow_total > 0
+            or summary.planned_new_tomorrow > 0
+        ):
+            from learning_app.ui.screens.review_hub_control import (
+                format_tomorrow_forecast,
             )
+
+            forecast_msg, over_cap = format_tomorrow_forecast(summary)
             self.tomorrow_forecast_text = ft.Text(
                 forecast_msg,
                 size=13,
@@ -596,6 +601,34 @@ class ReviewSessionControl(RoutableScreenMixin, ft.Column):
             controls.append(self.tomorrow_forecast_text)
         else:
             self.tomorrow_forecast_text = None
+
+        self.no_new_cards_hint_text = None
+        if (
+            summary.total_in_reviews > 0
+            and summary.today_queue_count == 0
+            and summary.new_known_available == 0
+            and summary.upcoming_new_total == 0
+        ):
+            if summary.unlearned_in_included_sets > 0:
+                hint_msg = (
+                    "No new cards queued for upcoming reviews — practice a learning set "
+                    "to mark more words as Known."
+                )
+            elif summary.excluded_sets_new_or_unlearned > 0:
+                hint_msg = (
+                    "No new cards queued in included sets — enable more sets in Daily reviews "
+                    "to add more."
+                )
+            else:
+                hint_msg = "All words from your sets are already in daily reviews."
+            self.no_new_cards_hint_text = ft.Text(
+                hint_msg,
+                size=12,
+                color=_LABEL_COLOR,
+                text_align=ft.TextAlign.CENTER,
+                width=self._form_width,
+            )
+            controls.append(self.no_new_cards_hint_text)
 
         self.continue_daily_button = None
         self.review_more_due_button = None
@@ -813,6 +846,7 @@ class ReviewSessionControl(RoutableScreenMixin, ft.Column):
         self.summary_container.width = metrics.form_width
         for ctrl in (
             self.tomorrow_forecast_text,
+            self.no_new_cards_hint_text,
             self.extra_new_warning_text,
             self.continue_daily_button,
             self.review_more_due_button,

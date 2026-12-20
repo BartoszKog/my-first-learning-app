@@ -79,6 +79,10 @@ class ReviewDashboardSummary:
     daily_review_limit: int = 50
     today_due_count: int = 0
     today_new_count: int = 0
+    planned_new_tomorrow: int = 0
+    upcoming_new_total: int = 0
+    unlearned_in_included_sets: int = 0
+    excluded_sets_new_or_unlearned: int = 0
 
 
 @dataclass(frozen=True)
@@ -148,6 +152,7 @@ class DailyActivityPoint:
     new_cards: int = 0
     review_cards: int = 0
     due_forecast: int = 0
+    new_forecast: int = 0
 
     @property
     def ratings_total(self) -> int:
@@ -191,10 +196,11 @@ class RetentionStats:
 
 @dataclass(frozen=True)
 class ForecastDay:
-    """Projected due card count for one upcoming study day."""
+    """Projected due and planned new card counts for one upcoming study day."""
 
     day: date
     due_count: int = 0
+    planned_new_count: int = 0
 
 
 @dataclass(frozen=True)
@@ -211,6 +217,8 @@ class ReviewProgressStats:
     heatmap_days: tuple[HeatmapDay, ...]
     retention_30d: RetentionStats
     forecast_days: tuple[ForecastDay, ...]
+    daily_new_limit: int = 15
+    upcoming_new_total: int = 0
 
 
 def is_card_known(card: Card) -> bool:
@@ -333,6 +341,7 @@ def get_review_dashboard_summary(
             only_included=(file_name is None),
         )
         scoped_set_ids = {s.id for s in scoped_sets}
+        excluded_set_ids = {s.id for s in all_sets if not bool(s.include_in_reviews)}
 
         cards = list(session.exec(select(Card)).all())
         reviews_by_card = {
@@ -342,6 +351,10 @@ def get_review_dashboard_summary(
         due_today_total = 0
         due_tomorrow_total = 0
         new_known_available = 0
+        new_for_tomorrow = 0
+        new_for_future_after_tomorrow = 0
+        unlearned_in_included_sets = 0
+        excluded_sets_new_or_unlearned = 0
         total_in_reviews = 0
         total_excluded = 0
 
@@ -356,14 +369,29 @@ def get_review_dashboard_summary(
                     if review.last_reviewed_at is None:
                         if review.due_date <= today_iso:
                             new_known_available += 1
+                        elif review.due_date <= tomorrow_iso:
+                            new_for_tomorrow += 1
+                        else:
+                            new_for_future_after_tomorrow += 1
                     else:
                         if review.due_date <= today_iso:
                             due_today_total += 1
                         if review.due_date <= tomorrow_iso:
                             due_tomorrow_total += 1
-            elif is_card_known(card) and card.set_id in scoped_set_ids:
-                total_in_reviews += 1
-                new_known_available += 1
+                elif (
+                    file_name is None
+                    and card.set_id in excluded_set_ids
+                    and review.last_reviewed_at is None
+                ):
+                    excluded_sets_new_or_unlearned += 1
+            elif card.set_id in scoped_set_ids:
+                if is_card_known(card):
+                    total_in_reviews += 1
+                    new_known_available += 1
+                else:
+                    unlearned_in_included_sets += 1
+            elif file_name is None and card.set_id in excluded_set_ids:
+                excluded_sets_new_or_unlearned += 1
 
         reviewed_today, new_enrolled_today = _today_log_counts(session, today_iso)
 
@@ -380,6 +408,14 @@ def get_review_dashboard_summary(
     extra_due_available = max(0, due_today_total - due_capped)
     extra_new_available = max(0, new_known_available - new_capped)
     extra_available_count = extra_due_available + extra_new_available
+
+    tomorrow_new_pool = extra_new_available + new_for_tomorrow
+    upcoming_new_total = tomorrow_new_pool + new_for_future_after_tomorrow
+    planned_new_tomorrow = min(
+        tomorrow_new_pool,
+        new_limit,
+        max(0, review_limit - due_tomorrow_total),
+    )
 
     return ReviewDashboardSummary(
         due_today_total=due_today_total,
@@ -399,6 +435,10 @@ def get_review_dashboard_summary(
         daily_review_limit=review_limit,
         today_due_count=due_capped,
         today_new_count=new_capped,
+        planned_new_tomorrow=planned_new_tomorrow,
+        upcoming_new_total=upcoming_new_total,
+        unlearned_in_included_sets=unlearned_in_included_sets,
+        excluded_sets_new_or_unlearned=excluded_sets_new_or_unlearned,
     )
 
 
@@ -447,16 +487,18 @@ def get_review_progress_stats(
     history_days: int = 5,
     heatmap_weeks: int = 12,
     forecast_days: int = 14,
+    daily_new_limit: int | None = None,
     daily_review_limit: int | None = None,
     file_name: str | None = None,
 ) -> ReviewProgressStats:
     """Compute progress, consistency, maturity, retention, and forecast stats."""
     ensure_db()
     study_day = today if today is not None else local_review_day()
+    today_iso = study_day.isoformat()
     history_span = max(1, int(history_days))
     weeks_span = max(1, int(heatmap_weeks))
     forecast_span = max(1, int(forecast_days))
-    _, review_limit = _resolve_limits(None, daily_review_limit)
+    new_limit, review_limit = _resolve_limits(daily_new_limit, daily_review_limit)
 
     tomorrow = study_day + timedelta(days=1)
     tomorrow_iso = tomorrow.isoformat()
@@ -465,6 +507,7 @@ def get_review_progress_stats(
         study_day + timedelta(days=offset): 0
         for offset in range(1, forecast_span + 1)
     }
+    newly_unlocking_by_day: dict[date, int] = {}
 
     with _session() as session:
         scoped_sets = _target_sets(
@@ -483,6 +526,9 @@ def get_review_progress_stats(
         new_count = 0
         young_count = 0
         mature_count = 0
+        due_today_total = 0
+        new_known_available = 0
+        new_after_forecast_end = 0
 
         for card in cards:
             if card.set_id not in scoped_set_ids:
@@ -500,7 +546,24 @@ def get_review_progress_stats(
                 else:
                     mature_count += 1
 
-                if review.last_reviewed_at is not None:
+                if review.last_reviewed_at is None:
+                    if review.due_date <= today_iso:
+                        new_known_available += 1
+                    else:
+                        due_day = _parse_iso_date(review.due_date)
+                        if due_day is None or due_day <= tomorrow:
+                            newly_unlocking_by_day[tomorrow] = (
+                                newly_unlocking_by_day.get(tomorrow, 0) + 1
+                            )
+                        elif due_day <= forecast_end:
+                            newly_unlocking_by_day[due_day] = (
+                                newly_unlocking_by_day.get(due_day, 0) + 1
+                            )
+                        else:
+                            new_after_forecast_end += 1
+                else:
+                    if review.due_date <= today_iso:
+                        due_today_total += 1
                     if review.due_date <= tomorrow_iso:
                         forecast_counts[tomorrow] += 1
                     else:
@@ -509,7 +572,9 @@ def get_review_progress_stats(
                             forecast_counts[due_day] += 1
             elif is_card_known(card):
                 new_count += 1
+                new_known_available += 1
 
+        reviewed_today, new_enrolled_today = _today_log_counts(session, today_iso)
         logs = list(session.exec(select(ReviewLog)).all())
 
         if file_name is not None:
@@ -531,6 +596,39 @@ def get_review_progress_stats(
             day_cards.add(row.card_id)
             if row.is_new_enrollment or int(row.interval_before or 0) == 0:
                 new_cards_by_day.setdefault(log_day, set()).add(row.card_id)
+
+    remaining_new_quota = max(0, new_limit - new_enrolled_today)
+    remaining_total_quota = max(0, review_limit - reviewed_today)
+    due_capped = min(due_today_total, remaining_total_quota)
+    new_capped = min(
+        new_known_available,
+        remaining_new_quota,
+        max(0, remaining_total_quota - due_capped),
+    )
+    extra_new_available = max(0, new_known_available - new_capped)
+    upcoming_new_total = (
+        extra_new_available
+        + sum(newly_unlocking_by_day.values())
+        + new_after_forecast_end
+    )
+
+    pool = extra_new_available
+    forecast_list: list[ForecastDay] = []
+    for offset in range(1, forecast_span + 1):
+        day = study_day + timedelta(days=offset)
+        pool += newly_unlocking_by_day.get(day, 0)
+        due_d = forecast_counts[day]
+        free_slots = max(0, review_limit - due_d)
+        planned_new = min(pool, new_limit, free_slots)
+        pool -= planned_new
+        forecast_list.append(
+            ForecastDay(
+                day=day,
+                due_count=due_d,
+                planned_new_count=planned_new,
+            )
+        )
+    forecast = tuple(forecast_list)
 
     weekly_points: list[DailyActivityPoint] = []
     for offset in range(-history_span, 1):
@@ -557,7 +655,8 @@ def get_review_progress_stats(
             day=tomorrow,
             is_today=False,
             is_tomorrow=True,
-            due_forecast=forecast_counts[tomorrow],
+            due_forecast=forecast[0].due_count,
+            new_forecast=forecast[0].planned_new_count,
         )
     )
 
@@ -608,13 +707,6 @@ def get_review_progress_stats(
         total_reviews=r_total,
         retention_rate=retention_rate,
     )
-    forecast = tuple(
-        ForecastDay(
-            day=study_day + timedelta(days=offset),
-            due_count=forecast_counts[study_day + timedelta(days=offset)],
-        )
-        for offset in range(1, forecast_span + 1)
-    )
 
     return ReviewProgressStats(
         study_day=study_day,
@@ -627,6 +719,8 @@ def get_review_progress_stats(
         heatmap_days=heatmap_days,
         retention_30d=retention_30d,
         forecast_days=forecast,
+        daily_new_limit=new_limit,
+        upcoming_new_total=upcoming_new_total,
     )
 
 

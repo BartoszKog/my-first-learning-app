@@ -24,10 +24,12 @@ ShortcutAction = Callable[[ft.KeyboardEvent], None]
 _ENTER_KEYS = frozenset({"Enter", "Return", "Numpad Enter"})
 _B_KEYS = frozenset({"B", "b"})
 _S_KEYS = frozenset({"S", "s"})
+_Z_KEYS = frozenset({"Z", "z"})
 
 _ctrl_b_actions: list[ShortcutAction] = []
 _ctrl_enter_actions: list[ShortcutAction] = []
 _ctrl_s_actions: list[ShortcutAction] = []
+_ctrl_z_actions: list[ShortcutAction] = []
 _key_actions: list[ShortcutAction] = []
 _bound_page: ft.Page | None = None
 
@@ -57,6 +59,11 @@ def is_ctrl_s(e: ft.KeyboardEvent) -> bool:
     return _is_ctrl_or_meta_shortcut(e, _S_KEYS)
 
 
+def is_ctrl_z(e: ft.KeyboardEvent) -> bool:
+    """Return True when the event is Control (or Meta) + Z."""
+    return _is_ctrl_or_meta_shortcut(e, _Z_KEYS)
+
+
 def _dispatch(e: ft.KeyboardEvent) -> None:
     if is_ctrl_b(e):
         if _ctrl_b_actions:
@@ -73,6 +80,9 @@ def _dispatch(e: ft.KeyboardEvent) -> None:
         return
     if is_ctrl_s(e) and _ctrl_s_actions:
         _ctrl_s_actions[-1](e)
+        return
+    if is_ctrl_z(e) and _ctrl_z_actions:
+        _ctrl_z_actions[-1](e)
         return
     if _key_actions:
         _key_actions[-1](e)
@@ -141,6 +151,22 @@ def pop_ctrl_s_action(page: ft.Page | None, action: ShortcutAction) -> None:
         _ensure_handler(page)
 
 
+def push_ctrl_z_action(page: ft.Page | None, action: ShortcutAction) -> None:
+    """Register ``action`` as the active Ctrl+Z handler (undo)."""
+    if page is None:
+        return
+    _ensure_handler(page)
+    _ctrl_z_actions.append(action)
+
+
+def pop_ctrl_z_action(page: ft.Page | None, action: ShortcutAction) -> None:
+    """Remove a previously pushed Ctrl+Z ``action``."""
+    if action in _ctrl_z_actions:
+        _ctrl_z_actions.remove(action)
+    if page is not None:
+        _ensure_handler(page)
+
+
 def push_key_action(page: ft.Page | None, action: ShortcutAction) -> None:
     """Register a topmost fallback keyboard handler for screen-local shortcuts."""
     if page is None:
@@ -165,5 +191,6 @@ def reset_ctrl_enter_actions_for_tests() -> None:
     _ctrl_b_actions.clear()
     _ctrl_enter_actions.clear()
     _ctrl_s_actions.clear()
+    _ctrl_z_actions.clear()
     _key_actions.clear()
     _bound_page = None

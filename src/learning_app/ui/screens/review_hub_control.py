@@ -298,21 +298,33 @@ class ReviewHubControl(RoutableScreenMixin, ft.Column):
                 self.summary_subtitle.value = queue_detail
             self.start_review_button.disabled = False
         elif summary.extra_available_count > 0:
-            self.summary_title.value = "Daily goal reached"
-            extra_parts: list[str] = []
-            if summary.extra_due_available > 0:
-                extra_parts.append(f"{summary.extra_due_available} due")
-            if summary.extra_new_available > 0:
-                extra_parts.append(f"{summary.extra_new_available} new")
-            waiting_detail = (
-                ", ".join(extra_parts)
-                if extra_parts
-                else f"{summary.extra_available_count} more"
+            new_cards_paused = (
+                summary.reviewed_today == 0
+                and summary.extra_due_available == 0
+                and summary.daily_new_limit == 0
             )
-            self.summary_subtitle.value = (
-                f"{summary.reviewed_today} reviewed today · "
-                f"{waiting_detail} waiting beyond your daily cap"
-            )
+            if new_cards_paused:
+                self.summary_title.value = "New cards paused"
+                self.summary_subtitle.value = (
+                    f"Daily new cards limit is 0 · "
+                    f"{summary.extra_new_available} new available"
+                )
+            else:
+                self.summary_title.value = "Daily goal reached"
+                extra_parts: list[str] = []
+                if summary.extra_due_available > 0:
+                    extra_parts.append(f"{summary.extra_due_available} due")
+                if summary.extra_new_available > 0:
+                    extra_parts.append(f"{summary.extra_new_available} new")
+                waiting_detail = (
+                    ", ".join(extra_parts)
+                    if extra_parts
+                    else f"{summary.extra_available_count} more"
+                )
+                self.summary_subtitle.value = (
+                    f"{summary.reviewed_today} reviewed today · "
+                    f"{waiting_detail} waiting beyond your daily cap"
+                )
             self.start_review_button.disabled = True
         else:
             self.summary_title.value = "All caught up for today"

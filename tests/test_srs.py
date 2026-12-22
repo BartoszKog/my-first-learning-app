@@ -5,6 +5,7 @@ from datetime import UTC, date, datetime
 from learning_app.data.srs import (
     AGAIN_REQUEUE_OFFSET,
     DEFAULT_EASE_FACTOR,
+    GOOD_EASE_RECOVERY,
     HARD_REQUEUE_OFFSET,
     MIN_EASE_FACTOR,
     RETRY_EASY_INTERVAL_DAYS,
@@ -221,3 +222,30 @@ def test_deterministic_interval_fuzz_preserves_order_and_matches_preview():
     # Brand-new card Easy stays at exact 4d even with a fuzz seed
     fresh_easy = schedule_next(SrsState(), ReviewRating.EASY, today, fuzz_seed=seed)
     assert fresh_easy.next_state.interval_days == 4
+
+
+def test_good_gradually_recovers_depressed_ease_factor_up_to_default():
+    today = date(2026, 12, 16)
+
+    # At MIN_EASE_FACTOR, Good recovers by GOOD_EASE_RECOVERY
+    low = SrsState(interval_days=10, ease_factor=MIN_EASE_FACTOR, repetitions=3, lapses=2)
+    low_good = schedule_next(low, ReviewRating.GOOD, today)
+    assert low_good.next_state.ease_factor == round(MIN_EASE_FACTOR + GOOD_EASE_RECOVERY, 4)
+
+    # Just below default, Good clamps at DEFAULT_EASE_FACTOR (never overshoots)
+    near_default = SrsState(interval_days=10, ease_factor=2.48, repetitions=3)
+    near_good = schedule_next(near_default, ReviewRating.GOOD, today)
+    assert near_good.next_state.ease_factor == DEFAULT_EASE_FACTOR
+
+    # At or above default (e.g. after earlier Easy), Good leaves ease factor unchanged
+    at_default = SrsState(interval_days=10, ease_factor=DEFAULT_EASE_FACTOR, repetitions=3)
+    assert schedule_next(at_default, ReviewRating.GOOD, today).next_state.ease_factor == DEFAULT_EASE_FACTOR
+
+    above_default = SrsState(interval_days=10, ease_factor=2.65, repetitions=3)
+    assert schedule_next(above_default, ReviewRating.GOOD, today).next_state.ease_factor == 2.65
+
+    # Repeated Good ratings after Hard penalties fully recover to DEFAULT_EASE_FACTOR
+    state = SrsState(interval_days=6, ease_factor=2.35, repetitions=2)
+    for expected_ef in (2.4, 2.45, 2.5, 2.5):
+        state = schedule_next(state, ReviewRating.GOOD, today).next_state
+        assert state.ease_factor == expected_ef

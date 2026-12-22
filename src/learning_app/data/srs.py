@@ -14,6 +14,7 @@ from enum import IntEnum
 
 DEFAULT_EASE_FACTOR = 2.5
 MIN_EASE_FACTOR = 1.3
+GOOD_EASE_RECOVERY = 0.05
 DEFAULT_DAY_START_HOUR = 4
 AGAIN_REQUEUE_OFFSET = 3
 HARD_REQUEUE_OFFSET = 7
@@ -74,8 +75,14 @@ def schedule_next(
     When ``is_retry`` is ``True`` (an in-session or same-day retry after an
     earlier ``Again`` or ``Hard`` at ``reps == 0``), further ``Again``/``Hard``
     grades keep the card due today without stacking additional ease-factor or
-    lapse penalties, and ``Easy`` graduates with a short interval without
-    boosting ease factor.
+    lapse penalties, and ``Good``/``Easy`` graduate with a short interval
+    without modifying ease factor.
+
+    On regular (non-retry) reviews, ``Good`` gently recovers depressed ease
+    factors by ``GOOD_EASE_RECOVERY`` up to ``DEFAULT_EASE_FACTOR`` to prevent
+    cards from getting stuck in SM-2 "ease hell" after earlier ``Hard`` or
+    ``Again`` ratings, while leaving ease factors at or above
+    ``DEFAULT_EASE_FACTOR`` unchanged.
     """
     ef = max(MIN_EASE_FACTOR, float(state.ease_factor or DEFAULT_EASE_FACTOR))
     reps = max(0, int(state.repetitions))
@@ -149,7 +156,11 @@ def schedule_next(
         next_ef = max(MIN_EASE_FACTOR, round(ef - 0.15, 4))
         next_interval = hard_interval
     elif rating is ReviewRating.GOOD:
-        next_ef = round(ef, 4)
+        next_ef = (
+            min(DEFAULT_EASE_FACTOR, round(ef + GOOD_EASE_RECOVERY, 4))
+            if ef < DEFAULT_EASE_FACTOR
+            else round(ef, 4)
+        )
         next_interval = good_interval
     else:
         next_ef = round(ef + 0.15, 4)

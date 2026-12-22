@@ -63,6 +63,12 @@ class DailyReviewTile(ft.Card):
             breakdown = " · ".join(parts)
             return f"Tap to start flashcards ({breakdown})" if breakdown else "Tap to start flashcards"
         if s.extra_available_count > 0:
+            if (
+                s.reviewed_today == 0
+                and s.extra_due_available == 0
+                and s.daily_new_limit == 0
+            ):
+                return f"New cards paused · {s.extra_new_available} new available"
             extra_parts: list[str] = []
             if s.extra_due_available > 0:
                 extra_parts.append(f"{s.extra_due_available} due")

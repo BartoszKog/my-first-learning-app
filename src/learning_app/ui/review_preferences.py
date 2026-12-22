@@ -16,7 +16,7 @@ class ReviewPreferences:
             queue. Users can continue past this cap with "Review more".
     """
 
-    DAILY_NEW_LIMIT_MIN = 5
+    DAILY_NEW_LIMIT_MIN = 0
     DAILY_NEW_LIMIT_MAX = 50
     DAILY_NEW_LIMIT_DEFAULT = 15
 

@@ -7,6 +7,7 @@ deterministic and straightforward to unit-test.
 
 from __future__ import annotations
 
+import hashlib
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta
 from enum import IntEnum
@@ -16,6 +17,8 @@ MIN_EASE_FACTOR = 1.3
 DEFAULT_DAY_START_HOUR = 4
 AGAIN_REQUEUE_OFFSET = 3
 HARD_REQUEUE_OFFSET = 7
+RETRY_EASY_INTERVAL_DAYS = 2
+FUZZ_MIN_INTERVAL_DAYS = 4
 
 
 class ReviewRating(IntEnum):
@@ -62,46 +65,85 @@ def schedule_next(
     state: SrsState,
     rating: ReviewRating,
     today: date,
+    *,
+    is_retry: bool = False,
+    fuzz_seed: str | None = None,
 ) -> SrsTransition:
-    """Compute the next SM-2 state for ``rating`` evaluated on ``today``."""
+    """Compute the next SM-2 state for ``rating`` evaluated on ``today``.
+
+    When ``is_retry`` is ``True`` (an in-session or same-day retry after an
+    earlier ``Again`` or ``Hard`` at ``reps == 0``), further ``Again``/``Hard``
+    grades keep the card due today without stacking additional ease-factor or
+    lapse penalties, and ``Easy`` graduates with a short interval without
+    boosting ease factor.
+    """
     ef = max(MIN_EASE_FACTOR, float(state.ease_factor or DEFAULT_EASE_FACTOR))
     reps = max(0, int(state.repetitions))
     interval = max(0, int(state.interval_days))
     lapses = max(0, int(state.lapses))
 
     if rating is ReviewRating.AGAIN:
-        next_ef = max(MIN_EASE_FACTOR, round(ef - 0.20, 4))
-        next_interval = 1
+        next_ef = round(ef, 4) if is_retry else max(MIN_EASE_FACTOR, round(ef - 0.20, 4))
+        next_lapses = lapses if is_retry else lapses + 1
         return SrsTransition(
             next_state=SrsState(
-                interval_days=next_interval,
+                interval_days=0,
                 ease_factor=next_ef,
                 repetitions=0,
-                lapses=lapses + 1,
-                due_date=today + timedelta(days=next_interval),
+                lapses=next_lapses,
+                due_date=today,
             ),
             requeue_in_session=True,
             requeue_offset=AGAIN_REQUEUE_OFFSET,
         )
 
-    if rating is ReviewRating.HARD and reps == 0:
-        next_ef = max(MIN_EASE_FACTOR, round(ef - 0.15, 4))
-        next_interval = 1
+    if rating is ReviewRating.HARD and (reps == 0 or is_retry):
+        next_ef = round(ef, 4) if is_retry else max(MIN_EASE_FACTOR, round(ef - 0.15, 4))
         return SrsTransition(
             next_state=SrsState(
-                interval_days=next_interval,
+                interval_days=0,
                 ease_factor=next_ef,
                 repetitions=0,
                 lapses=lapses,
-                due_date=today + timedelta(days=next_interval),
+                due_date=today,
             ),
             requeue_in_session=True,
             requeue_offset=HARD_REQUEUE_OFFSET,
         )
 
-    hard_interval = _hard_interval(reps, interval)
-    good_interval = _good_interval(reps, interval, ef, hard_interval)
-    easy_interval = _easy_interval(reps, interval, ef, good_interval)
+    if is_retry:
+        next_interval = 1 if rating is ReviewRating.GOOD else RETRY_EASY_INTERVAL_DAYS
+        return SrsTransition(
+            next_state=SrsState(
+                interval_days=next_interval,
+                ease_factor=round(ef, 4),
+                repetitions=1,
+                lapses=lapses,
+                due_date=today + timedelta(days=next_interval),
+            ),
+            requeue_in_session=False,
+            requeue_offset=None,
+        )
+
+    overdue_days = (
+        max(0, (today - state.due_date).days)
+        if (reps >= 1 and state.due_date is not None and today > state.due_date)
+        else 0
+    )
+
+    hard_interval = _hard_interval(reps, interval, overdue_days)
+    good_interval = _good_interval(reps, interval, ef, hard_interval, overdue_days)
+    easy_interval = _easy_interval(reps, interval, ef, good_interval, overdue_days)
+
+    if fuzz_seed is not None:
+        hard_interval, good_interval, easy_interval = _apply_interval_fuzz(
+            reps=reps,
+            previous_interval=interval,
+            hard_interval=hard_interval,
+            good_interval=good_interval,
+            easy_interval=easy_interval,
+            fuzz_seed=fuzz_seed,
+        )
 
     if rating is ReviewRating.HARD:
         next_ef = max(MIN_EASE_FACTOR, round(ef - 0.15, 4))
@@ -126,28 +168,94 @@ def schedule_next(
     )
 
 
-def _hard_interval(reps: int, interval: int) -> int:
+def _hard_interval(reps: int, interval: int, overdue_days: int = 0) -> int:
     if reps == 0:
         return 1
     if reps == 1:
+        if overdue_days > 0:
+            return max(3, round((interval + overdue_days / 4) * 1.2))
         return 3
-    return max(interval + 1, round(interval * 1.2))
+    effective = interval + overdue_days / 4
+    return max(interval + 1, round(effective * 1.2))
 
 
-def _good_interval(reps: int, interval: int, ef: float, hard_interval: int) -> int:
+def _good_interval(
+    reps: int,
+    interval: int,
+    ef: float,
+    hard_interval: int,
+    overdue_days: int = 0,
+) -> int:
     if reps == 0:
         return 1
     if reps == 1:
+        if overdue_days > 0:
+            return max(6, hard_interval + 1, round((interval + overdue_days / 2) * ef))
         return 6
-    return max(hard_interval, round(interval * ef))
+    effective = interval + overdue_days / 2
+    return max(hard_interval + 1, round(effective * ef))
 
 
-def _easy_interval(reps: int, interval: int, ef: float, good_interval: int) -> int:
+def _easy_interval(
+    reps: int,
+    interval: int,
+    ef: float,
+    good_interval: int,
+    overdue_days: int = 0,
+) -> int:
     if reps == 0:
         return 4
     if reps == 1:
+        if overdue_days > 0:
+            return max(8, good_interval + 1, round((interval + overdue_days) * ef * 1.3))
         return 8
-    return max(good_interval + 1, round(interval * ef * 1.3))
+    effective = interval + overdue_days
+    return max(good_interval + 1, round(effective * ef * 1.3))
+
+
+def _fuzz_delta(days: int, seed_key: str) -> int:
+    if days < FUZZ_MIN_INTERVAL_DAYS:
+        return 0
+    if days < 7:
+        max_delta = 1
+    elif days < 30:
+        max_delta = max(1, round(days * 0.05))
+    else:
+        max_delta = max(2, round(days * 0.05))
+    digest = hashlib.sha256(seed_key.encode("utf-8")).digest()
+    span = 2 * max_delta + 1
+    return (int.from_bytes(digest[:4], "big") % span) - max_delta
+
+
+def _apply_interval_fuzz(
+    *,
+    reps: int,
+    previous_interval: int,
+    hard_interval: int,
+    good_interval: int,
+    easy_interval: int,
+    fuzz_seed: str,
+) -> tuple[int, int, int]:
+    if reps == 0:
+        return hard_interval, good_interval, easy_interval
+
+    hard_floor = previous_interval + 1 if reps >= 2 else 3
+    fuzzed_hard = (
+        max(hard_floor, hard_interval + _fuzz_delta(hard_interval, f"{fuzz_seed}:hard"))
+        if hard_interval >= FUZZ_MIN_INTERVAL_DAYS
+        else hard_interval
+    )
+    fuzzed_good = (
+        max(fuzzed_hard + 1, good_interval + _fuzz_delta(good_interval, f"{fuzz_seed}:good"))
+        if good_interval >= FUZZ_MIN_INTERVAL_DAYS
+        else max(fuzzed_hard + 1, good_interval)
+    )
+    fuzzed_easy = (
+        max(fuzzed_good + 1, easy_interval + _fuzz_delta(easy_interval, f"{fuzz_seed}:easy"))
+        if easy_interval >= FUZZ_MIN_INTERVAL_DAYS
+        else max(fuzzed_good + 1, easy_interval)
+    )
+    return fuzzed_hard, fuzzed_good, fuzzed_easy
 
 
 def format_interval(days: int) -> str:
@@ -168,11 +276,23 @@ def format_interval(days: int) -> str:
     return f"{years}y"
 
 
-def preview_intervals(state: SrsState, today: date) -> dict[ReviewRating, str]:
+def preview_intervals(
+    state: SrsState,
+    today: date,
+    *,
+    is_retry: bool = False,
+    fuzz_seed: str | None = None,
+) -> dict[ReviewRating, str]:
     """Return human-readable next-interval labels for all four rating buttons."""
     previews: dict[ReviewRating, str] = {}
     for rating in ReviewRating:
-        transition = schedule_next(state, rating, today)
+        transition = schedule_next(
+            state,
+            rating,
+            today,
+            is_retry=is_retry,
+            fuzz_seed=fuzz_seed,
+        )
         if rating is ReviewRating.AGAIN:
             previews[rating] = "Soon"
         elif rating is ReviewRating.HARD and transition.requeue_in_session:

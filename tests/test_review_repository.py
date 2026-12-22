@@ -627,9 +627,9 @@ def test_auto_enrolled_cards_respect_daily_new_limit_and_never_displace_due_revi
 
     tight_queue = build_review_queue(today=today, daily_new_limit=3, daily_review_limit=5)
     assert len(tight_queue) == 5
-    assert [item.card_id for item in tight_queue[:3]] == due_ids
+    assert {item.card_id for item in tight_queue[:3]} == set(due_ids)
     assert all(not item.is_first_review for item in tight_queue[:3])
-    assert [item.card_id for item in tight_queue[3:]] == auto_ready_ids[:2]
+    assert {item.card_id for item in tight_queue[3:]}.issubset(set(auto_ready_ids))
     assert all(item.has_existing_review and item.is_first_review for item in tight_queue[3:])
 
     # With daily_review_limit=10, daily_new_limit=3: auto-enrolled cards are still capped at 3 (not all 5)
@@ -644,7 +644,9 @@ def test_auto_enrolled_cards_respect_daily_new_limit_and_never_displace_due_revi
     assert capped_summary.extra_new_available == 6
 
     capped_queue = build_review_queue(today=today, daily_new_limit=3, daily_review_limit=10)
-    assert [item.card_id for item in capped_queue] == due_ids + auto_ready_ids[:3]
+    assert {item.card_id for item in capped_queue[:3]} == set(due_ids)
+    assert len(capped_queue[3:]) == 3
+    assert {item.card_id for item in capped_queue[3:]}.issubset(set(auto_ready_ids))
 
     # extra_mode="due" serves only real due reviews; extra_mode="new" serves auto-enrolled before pre-existing Known
     extra_due = build_review_queue(
@@ -653,7 +655,7 @@ def test_auto_enrolled_cards_respect_daily_new_limit_and_never_displace_due_revi
         daily_review_limit=10,
         extra_mode="due",
     )
-    assert [item.card_id for item in extra_due] == due_ids
+    assert {item.card_id for item in extra_due} == set(due_ids)
 
     extra_new = build_review_queue(
         today=today,
@@ -661,7 +663,8 @@ def test_auto_enrolled_cards_respect_daily_new_limit_and_never_displace_due_revi
         daily_review_limit=10,
         extra_mode="new",
     )
-    assert [item.card_id for item in extra_new] == auto_ready_ids + preexisting_ids
+    assert {item.card_id for item in extra_new[:5]} == set(auto_ready_ids)
+    assert {item.card_id for item in extra_new[5:]} == set(preexisting_ids)
 
     # Set status and progress forecast also separate never-reviewed auto-enrolled cards from due reviews
     statuses = {s.file_name: s for s in list_sets_review_status(today=today)}
@@ -793,6 +796,204 @@ def test_upcoming_new_card_projection_multi_day_and_unlearned_source_counts():
     assert over_cap_stats.weekly_bars[-1].new_forecast == 0
     assert [d.planned_new_count for d in over_cap_stats.forecast_days[:5]] == [0, 5, 5, 5, 1]
     assert sum(d.planned_new_count for d in over_cap_stats.forecast_days) == 16
+
+
+def test_unfinished_again_and_hard_retries_survive_session_exit_and_skip_double_penalty():
+    today = date(2026, 12, 18)
+    yesterday = today - timedelta(days=1)
+    rows = [_definition_row(f"word{i}", f"def{i}", known=True) for i in range(4)]
+    frame = _create_definitions_set("RetryPersist_definitions.csv", "RetryPersist", rows)
+    c_due_good, c_due_again, c_new_hard, c_extra_due = [
+        str(frame.loc[i, CARD_ID_COLUMN]) for i in range(4)
+    ]
+
+    # Seed 3 due cards from yesterday
+    for cid in (c_due_good, c_due_again, c_extra_due):
+        record_review_grade(cid, ReviewRating.GOOD, today=yesterday, is_new_enrollment=True)
+
+    # User hits daily_review_limit=3 by grading c_due_good=GOOD, c_due_again=AGAIN, c_new_hard=HARD
+    record_review_grade(c_due_good, ReviewRating.GOOD, today=today, is_new_enrollment=False)
+    _, state_again, req_again = record_review_grade(
+        c_due_again, ReviewRating.AGAIN, today=today, is_new_enrollment=False
+    )
+    _, state_hard, req_hard = record_review_grade(
+        c_new_hard, ReviewRating.HARD, today=today, is_new_enrollment=True
+    )
+    assert req_again is True
+    assert req_hard is True
+    assert state_again.due_date == today
+    assert state_again.interval_days == 0
+    assert state_hard.due_date == today
+    assert state_hard.interval_days == 0
+
+    # User leaves session mid-way and reopens today: even though daily_review_limit=3 is reached,
+    # both unfinished retries still appear in today's queue ahead of untouched extra due cards
+    summary = get_review_dashboard_summary(today=today, daily_new_limit=15, daily_review_limit=3)
+    assert summary.reviewed_today == 3
+    assert summary.today_due_count == 2
+    assert summary.today_queue_count == 2
+    assert summary.extra_due_available == 1
+
+    resumed_queue = build_review_queue(today=today, daily_new_limit=15, daily_review_limit=3)
+    assert {item.card_id for item in resumed_queue} == {c_due_again, c_new_hard}
+    assert all(item.in_session_requeue is True for item in resumed_queue)
+
+    # Maturity classifies pending-retry cards as young (not new)
+    stats = get_review_progress_stats(today=today, daily_new_limit=15, daily_review_limit=3)
+    assert stats.maturity.new_count == 0
+    assert stats.maturity.young_count == 4
+
+    # Missing c_due_again a second time today does NOT stack EF or lapse penalties
+    _, retry_again, still_req = record_review_grade(
+        c_due_again, ReviewRating.AGAIN, today=today, is_new_enrollment=False
+    )
+    assert still_req is True
+    assert retry_again.ease_factor == state_again.ease_factor
+    assert retry_again.lapses == state_again.lapses == 1
+
+    # Passing both retries graduates them to tomorrow and clears today's queue
+    _, grad_again, req_done_1 = record_review_grade(
+        c_due_again, ReviewRating.GOOD, today=today, is_new_enrollment=False
+    )
+    _, grad_hard, req_done_2 = record_review_grade(
+        c_new_hard, ReviewRating.GOOD, today=today, is_new_enrollment=False
+    )
+    assert req_done_1 is False
+    assert req_done_2 is False
+    assert grad_again.interval_days == 1
+    assert grad_again.due_date == today + timedelta(days=1)
+    assert grad_hard.interval_days == 1
+    assert grad_hard.due_date == today + timedelta(days=1)
+
+    finished_summary = get_review_dashboard_summary(today=today, daily_new_limit=15, daily_review_limit=3)
+    assert finished_summary.today_queue_count == 0
+    assert finished_summary.extra_due_available == 1
+
+
+def test_queue_shuffles_within_buckets_while_preserving_priority_tiers():
+    import random
+
+    from learning_app.data.review_service import enroll_card_if_known
+
+    today = date(2026, 12, 18)
+    yesterday = today - timedelta(days=1)
+    four_days_ago = today - timedelta(days=4)
+
+    rows_a = [_definition_row(f"a{i}", f"def_a{i}", known=True) for i in range(10)]
+    rows_b = [_definition_row(f"b{i}", f"def_b{i}", known=True) for i in range(10)]
+    frame_a = _create_definitions_set("Alpha_definitions.csv", "Alpha", rows_a)
+    frame_b = _create_definitions_set("Beta_definitions.csv", "Beta", rows_b)
+
+    overdue_ids = [str(frame_a.loc[i, CARD_ID_COLUMN]) for i in range(4)]
+    due_today_ids = [str(frame_a.loc[i, CARD_ID_COLUMN]) for i in range(4, 10)]
+    auto_new_ids = [str(frame_b.loc[i, CARD_ID_COLUMN]) for i in range(5)]
+    preexisting_ids = [str(frame_b.loc[i, CARD_ID_COLUMN]) for i in range(5, 10)]
+
+    for cid in overdue_ids:
+        record_review_grade(cid, ReviewRating.GOOD, today=four_days_ago, is_new_enrollment=True)
+    for cid in due_today_ids:
+        record_review_grade(cid, ReviewRating.GOOD, today=yesterday, is_new_enrollment=True)
+    with Session(get_engine()) as session:
+        for cid in auto_new_ids:
+            card = session.get(Card, cid)
+            assert card is not None
+            enroll_card_if_known(session, card, today=yesterday)
+        session.commit()
+
+    deterministic = build_review_queue(
+        today=today, daily_new_limit=20, daily_review_limit=30, shuffle=False
+    )
+    shuffled = build_review_queue(
+        today=today,
+        daily_new_limit=20,
+        daily_review_limit=30,
+        shuffle=True,
+        rng=random.Random(42),
+    )
+
+    det_ids = [item.card_id for item in deterministic]
+    shuf_ids = [item.card_id for item in shuffled]
+
+    # Exact priority tier boundaries preserved: overdue -> due_today -> auto_new -> pre-existing
+    assert set(shuf_ids[:4]) == set(overdue_ids)
+    assert set(shuf_ids[4:10]) == set(due_today_ids)
+    assert set(shuf_ids[10:15]) == set(auto_new_ids)
+    assert set(shuf_ids[15:20]) == set(preexisting_ids)
+
+    # Within-bucket order differs from deterministic card.position order
+    assert shuf_ids != det_ids
+
+
+def test_daily_new_limit_zero_pauses_new_cards_and_keeps_extra_batch_size():
+    from learning_app.data.review_service import (
+        EXTRA_NEW_BATCH_SIZE,
+        extra_new_batch_size,
+    )
+
+    today = date(2026, 12, 18)
+    rows = [_definition_row(f"word{i}", f"def{i}", known=True) for i in range(15)]
+    _create_definitions_set("PauseNew_definitions.csv", "PauseNew", rows)
+
+    summary = get_review_dashboard_summary(today=today, daily_new_limit=0, daily_review_limit=50)
+    assert summary.today_queue_count == 0
+    assert summary.today_new_count == 0
+    assert summary.extra_new_available == 15
+    assert summary.planned_new_tomorrow == 0
+    assert extra_new_batch_size(0) == EXTRA_NEW_BATCH_SIZE
+
+    normal_queue = build_review_queue(today=today, daily_new_limit=0, daily_review_limit=50)
+    assert normal_queue == []
+
+    extra_new = build_review_queue(
+        today=today, daily_new_limit=0, daily_review_limit=50, extra_mode="new"
+    )
+    assert len(extra_new) == EXTRA_NEW_BATCH_SIZE
+
+
+def test_exclude_card_from_review_and_undo_for_enrolled_and_unenrolled_cards():
+    from learning_app.data.review_service import (
+        exclude_card_from_review,
+        undo_card_review_exclusion,
+    )
+
+    today = date(2026, 12, 18)
+    rows = [
+        _definition_row("unenrolled", "not yet in card_review", known=True),
+        _definition_row("enrolled", "already has card_review", known=True),
+    ]
+    frame = _create_definitions_set("ExcludeUndo_definitions.csv", "ExcludeUndo", rows)
+    unenrolled_id = str(frame.loc[0, CARD_ID_COLUMN])
+    enrolled_id = str(frame.loc[1, CARD_ID_COLUMN])
+
+    record_review_grade(
+        enrolled_id, ReviewRating.GOOD, today=today - timedelta(days=1), is_new_enrollment=True
+    )
+
+    # Unenrolled card: excluding creates an excluded row; undoing deletes the row completely
+    tok_unenrolled = exclude_card_from_review(unenrolled_id, today=today)
+    assert tok_unenrolled is not None
+    assert tok_unenrolled.existed_before is False
+    with Session(get_engine()) as session:
+        rev = session.get(CardReview, unenrolled_id)
+        assert rev is not None and rev.excluded is True
+
+    undo_card_review_exclusion(tok_unenrolled)
+    with Session(get_engine()) as session:
+        assert session.get(CardReview, unenrolled_id) is None
+
+    # Enrolled card: excluding flips excluded=True; undoing restores excluded=False & keeps schedule
+    tok_enrolled = exclude_card_from_review(enrolled_id, today=today)
+    assert tok_enrolled is not None
+    assert tok_enrolled.existed_before is True
+    assert tok_enrolled.previous_excluded is False
+    with Session(get_engine()) as session:
+        rev = session.get(CardReview, enrolled_id)
+        assert rev is not None and rev.excluded is True
+
+    undo_card_review_exclusion(tok_enrolled)
+    with Session(get_engine()) as session:
+        rev = session.get(CardReview, enrolled_id)
+        assert rev is not None and rev.excluded is False and rev.interval_days == 1
 
 
 

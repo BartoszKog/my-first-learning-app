@@ -686,7 +686,7 @@ class SettingsControl(RoutableScreenMixin, ft.Column):
             title="Daily new cards",
             minimum=ReviewPreferences.DAILY_NEW_LIMIT_MIN,
             maximum=ReviewPreferences.DAILY_NEW_LIMIT_MAX,
-            divisions=9,
+            divisions=10,
             initial_value=ReviewPreferences.daily_new_limit,
             on_change=self.on_daily_new_limit_change,
             width=self._content_width,

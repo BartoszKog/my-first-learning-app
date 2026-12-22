@@ -8,12 +8,15 @@ from learning_app.ui.keyboard_shortcuts import (
     is_ctrl_b,
     is_ctrl_enter,
     is_ctrl_s,
+    is_ctrl_z,
     pop_ctrl_b_action,
     pop_ctrl_enter_action,
     pop_ctrl_s_action,
+    pop_ctrl_z_action,
     push_ctrl_b_action,
     push_ctrl_enter_action,
     push_ctrl_s_action,
+    push_ctrl_z_action,
     reset_ctrl_enter_actions_for_tests,
 )
 
@@ -188,6 +191,35 @@ def test_ctrl_s_dispatches_topmost_action():
     pop_ctrl_s_action(page, speak)
     page.on_keyboard_event(_event(ctrl=True, key="S"))
     assert calls == ["speak"]
+    reset_ctrl_enter_actions_for_tests()
+
+
+def test_is_ctrl_z_accepts_ctrl_or_meta_and_ignores_altgr():
+    assert is_ctrl_z(_event(ctrl=True, key="Z"))
+    assert is_ctrl_z(_event(meta=True, key="z"))
+    assert not is_ctrl_z(_event(key="Z"))
+    assert not is_ctrl_z(_event(ctrl=True, key="A"))
+    # AltGr+Z (Polish ż) reports as Ctrl+Alt+Z on Windows — must not trigger Undo.
+    assert not is_ctrl_z(_event(ctrl=True, alt=True, key="Z"))
+    assert not is_ctrl_z(_event(ctrl=True, alt=True, key="z"))
+
+
+def test_ctrl_z_dispatches_topmost_action():
+    reset_ctrl_enter_actions_for_tests()
+    page = _fake_page()
+    calls = []
+
+    def undo(e):
+        calls.append("undo")
+
+    push_ctrl_z_action(page, undo)
+    page.on_keyboard_event(_event(ctrl=True, alt=True, key="Z"))
+    assert calls == []
+    page.on_keyboard_event(_event(ctrl=True, key="Z"))
+    assert calls == ["undo"]
+    pop_ctrl_z_action(page, undo)
+    page.on_keyboard_event(_event(ctrl=True, key="Z"))
+    assert calls == ["undo"]
     reset_ctrl_enter_actions_for_tests()
 
 

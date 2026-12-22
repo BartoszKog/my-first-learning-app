@@ -464,9 +464,18 @@ async def test_settings_review_limit_warning_updates_on_sliders_and_restore_defa
     page.run_task = lambda fn, *args: None
     screen = SettingsControl(page)
 
-    # Default (15 <= 50): warning hidden
+    # Default (15 <= 50): warning hidden, and slider allows 0..50 in steps of 5
     assert screen.review_limit_warning_text.visible is False
     assert screen.review_limit_warning_text.value == ""
+    assert screen.daily_new_limit_slider.slider.min == 0
+    assert screen.daily_new_limit_slider.slider.max == 50
+    assert screen.daily_new_limit_slider.slider.divisions == 10
+
+    # Setting daily new limit to 0 pauses new cards without showing a warning
+    screen.on_daily_new_limit_change(0)
+    assert ReviewPreferences.daily_new_limit == 0
+    assert screen.review_limit_warning_text.visible is False
+    screen.on_daily_new_limit_change(15)
 
     # Lower daily review limit below daily new limit (15 > 10): warning visible
     screen.on_daily_review_limit_change(10)

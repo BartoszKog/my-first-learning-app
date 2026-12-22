@@ -13,13 +13,17 @@ from learning_app.data.example_sentence import (
     preview_parts,
 )
 from learning_app.data.review_service import (
+    ReviewExcludeUndoToken,
     ReviewQueueItem,
     ReviewUndoToken,
     build_review_queue,
+    exclude_card_from_review,
     extra_due_batch_size,
     extra_new_batch_size,
     get_review_dashboard_summary,
     record_review_grade,
+    review_fuzz_seed,
+    undo_card_review_exclusion,
     undo_review_grade,
 )
 from learning_app.data.set_settings import effective_set_settings
@@ -37,10 +41,12 @@ from learning_app.ui.keyboard_shortcuts import (
     pop_ctrl_b_action,
     pop_ctrl_enter_action,
     pop_ctrl_s_action,
+    pop_ctrl_z_action,
     pop_key_action,
     push_ctrl_b_action,
     push_ctrl_enter_action,
     push_ctrl_s_action,
+    push_ctrl_z_action,
     push_key_action,
 )
 from learning_app.ui.layout_host import control_is_on_page
@@ -72,12 +78,14 @@ _HEADER_BALANCE_HEIGHT = 105
 
 @dataclass
 class _SessionUndoState:
-    token: ReviewUndoToken
     item: ReviewQueueItem
     prompt_word: str
-    rating: ReviewRating
     previous_queue: list[ReviewQueueItem]
     previous_completed: set[str]
+    previous_initial_count: int
+    grade_token: ReviewUndoToken | None = None
+    rating: ReviewRating | None = None
+    exclude_token: ReviewExcludeUndoToken | None = None
 
 
 class ReviewSessionControl(RoutableScreenMixin, ft.Column):
@@ -138,9 +146,15 @@ class ReviewSessionControl(RoutableScreenMixin, ft.Column):
             leading=ft.Icon(ft.Icons.STYLE, size=16),
             show_checkmark=False,
         )
+        self.exclude_button = ft.IconButton(
+            icon=ft.Icons.REMOVE_CIRCLE_OUTLINE,
+            tooltip="Remove card from daily reviews",
+            disabled=True,
+            on_click=self.on_exclude_click,
+        )
         self.undo_button = ft.IconButton(
             icon=ft.Icons.UNDO,
-            tooltip="Undo last grade",
+            tooltip="Undo last action (Ctrl+Z)",
             disabled=True,
             on_click=self.on_undo_click,
         )
@@ -148,6 +162,7 @@ class ReviewSessionControl(RoutableScreenMixin, ft.Column):
             [
                 self.back_button,
                 ft.Container(content=self.set_chip, expand=True, alignment=ft.Alignment.CENTER),
+                self.exclude_button,
                 self.undo_button,
             ],
             width=width,
@@ -328,6 +343,7 @@ class ReviewSessionControl(RoutableScreenMixin, ft.Column):
         self.summary_container.visible = False
         self.show_answer_button.visible = not self.revealed
         self.rating_row.visible = self.revealed
+        self.exclude_button.disabled = False
         self.undo_button.disabled = self._last_undo is None
 
         self._render_progress()
@@ -503,7 +519,12 @@ class ReviewSessionControl(RoutableScreenMixin, ft.Column):
         )
 
     def _build_rating_buttons(self, item: ReviewQueueItem) -> None:
-        previews = preview_intervals(item.srs_state, self._study_day)
+        previews = preview_intervals(
+            item.srs_state,
+            self._study_day,
+            is_retry=item.in_session_requeue,
+            fuzz_seed=review_fuzz_seed(item.card_id, self._study_day),
+        )
         specs = (
             (ReviewRating.AGAIN, "Again", ft.Colors.RED_700, "1"),
             (ReviewRating.HARD, "Hard", ft.Colors.ORANGE_800, "2"),
@@ -539,6 +560,7 @@ class ReviewSessionControl(RoutableScreenMixin, ft.Column):
         self.show_answer_button.visible = False
         self.rating_row.visible = False
         self.summary_container.visible = True
+        self.exclude_button.disabled = True
         self.undo_button.disabled = self._last_undo is None
         self._render_progress()
 
@@ -734,14 +756,22 @@ class ReviewSessionControl(RoutableScreenMixin, ft.Column):
 
         previous_queue = list(self.queue)
         previous_completed = set(self.completed_card_ids)
+        previous_initial_count = self.initial_count
         prompt_word = self._current_prompt_word
 
-        expected_transition = schedule_next(item.srs_state, rating, self._study_day)
+        expected_transition = schedule_next(
+            item.srs_state,
+            rating,
+            self._study_day,
+            is_retry=item.in_session_requeue,
+            fuzz_seed=review_fuzz_seed(item.card_id, self._study_day),
+        )
         token, next_state, requeue = record_review_grade(
             item.card_id,
             rating,
             today=self._study_day,
             is_new_enrollment=item.is_new_enrollment,
+            is_retry=item.in_session_requeue,
         )
         self.rating_counts[rating] += 1
 
@@ -765,13 +795,43 @@ class ReviewSessionControl(RoutableScreenMixin, ft.Column):
             self.completed_card_ids.add(item.card_id)
 
         self._last_undo = _SessionUndoState(
-            token=token,
             item=item,
             prompt_word=prompt_word,
-            rating=rating,
             previous_queue=previous_queue,
             previous_completed=previous_completed,
+            previous_initial_count=previous_initial_count,
+            grade_token=token,
+            rating=rating,
         )
+        self._advance_to_next_card()
+
+    def on_exclude_click(self, e=None) -> None:
+        item = self._current_item
+        if item is None:
+            return
+
+        previous_queue = list(self.queue)
+        previous_completed = set(self.completed_card_ids)
+        previous_initial_count = self.initial_count
+        prompt_word = self._current_prompt_word
+
+        exclude_token = exclude_card_from_review(item.card_id, today=self._study_day)
+        if exclude_token is None:
+            return
+
+        self.queue = [queued for queued in self.queue if queued.card_id != item.card_id]
+        if item.card_id not in self.completed_card_ids:
+            self.initial_count = max(0, self.initial_count - 1)
+
+        self._last_undo = _SessionUndoState(
+            item=item,
+            prompt_word=prompt_word,
+            previous_queue=previous_queue,
+            previous_completed=previous_completed,
+            previous_initial_count=previous_initial_count,
+            exclude_token=exclude_token,
+        )
+        self._show_snack("Card removed from daily reviews.")
         self._advance_to_next_card()
 
     def on_undo_click(self, e=None) -> None:
@@ -779,8 +839,13 @@ class ReviewSessionControl(RoutableScreenMixin, ft.Column):
             return
         snap = self._last_undo
         self._last_undo = None
-        undo_review_grade(snap.token)
-        self.rating_counts[snap.rating] = max(0, self.rating_counts[snap.rating] - 1)
+        if snap.grade_token is not None:
+            undo_review_grade(snap.grade_token)
+            if snap.rating is not None:
+                self.rating_counts[snap.rating] = max(0, self.rating_counts[snap.rating] - 1)
+        elif snap.exclude_token is not None:
+            undo_card_review_exclusion(snap.exclude_token)
+        self.initial_count = snap.previous_initial_count
         self.queue = list(snap.previous_queue)
         self.completed_card_ids = set(snap.previous_completed)
         self._current_item = snap.item
@@ -864,6 +929,7 @@ class ReviewSessionControl(RoutableScreenMixin, ft.Column):
             push_ctrl_b_action(page, self._on_ctrl_b)
             push_ctrl_enter_action(page, self._on_ctrl_enter)
             push_ctrl_s_action(page, self._on_ctrl_s)
+            push_ctrl_z_action(page, self._on_ctrl_z)
             push_key_action(page, self._on_key_event)
             self._shortcuts_registered = True
 
@@ -873,11 +939,15 @@ class ReviewSessionControl(RoutableScreenMixin, ft.Column):
             pop_ctrl_b_action(page, self._on_ctrl_b)
             pop_ctrl_enter_action(page, self._on_ctrl_enter)
             pop_ctrl_s_action(page, self._on_ctrl_s)
+            pop_ctrl_z_action(page, self._on_ctrl_z)
             pop_key_action(page, self._on_key_event)
             self._shortcuts_registered = False
 
     def _on_ctrl_b(self, e):
         self.on_back_click(e)
+
+    def _on_ctrl_z(self, e):
+        self.on_undo_click(e)
 
     def _on_ctrl_enter(self, e):
         if self._current_item is not None and not self.revealed:

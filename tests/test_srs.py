@@ -7,6 +7,7 @@ from learning_app.data.srs import (
     DEFAULT_EASE_FACTOR,
     HARD_REQUEUE_OFFSET,
     MIN_EASE_FACTOR,
+    RETRY_EASY_INTERVAL_DAYS,
     ReviewRating,
     SrsState,
     format_interval,
@@ -33,21 +34,21 @@ def test_first_review_intervals_and_ease_changes():
     again = schedule_next(fresh, ReviewRating.AGAIN, today)
     assert again.requeue_in_session is True
     assert again.requeue_offset == AGAIN_REQUEUE_OFFSET
-    assert again.next_state.interval_days == 1
+    assert again.next_state.interval_days == 0
     assert again.next_state.repetitions == 0
     assert again.next_state.lapses == 1
     assert again.next_state.ease_factor == 2.3
-    assert again.next_state.due_date == date(2026, 12, 17)
+    assert again.next_state.due_date == today
 
     hard = schedule_next(fresh, ReviewRating.HARD, today)
     assert hard.requeue_in_session is True
     assert hard.requeue_offset == HARD_REQUEUE_OFFSET
     assert hard.requeue_offset > again.requeue_offset
-    assert hard.next_state.interval_days == 1
+    assert hard.next_state.interval_days == 0
     assert hard.next_state.repetitions == 0
     assert hard.next_state.lapses == 0
     assert hard.next_state.ease_factor == 2.35
-    assert hard.next_state.due_date == date(2026, 12, 17)
+    assert hard.next_state.due_date == today
 
     good = schedule_next(fresh, ReviewRating.GOOD, today)
     assert good.requeue_in_session is False
@@ -82,11 +83,18 @@ def test_subsequent_reviews_keep_monotonic_intervals_and_clamp_ease():
     again = schedule_next(mature, ReviewRating.AGAIN, today)
 
     assert hard.requeue_in_session is False
-    assert hard.next_state.interval_days <= good.next_state.interval_days < easy.next_state.interval_days
+    assert hard.next_state.interval_days < good.next_state.interval_days < easy.next_state.interval_days
     assert hard.next_state.ease_factor == MIN_EASE_FACTOR
     assert again.next_state.ease_factor == MIN_EASE_FACTOR
     assert again.next_state.lapses == 3
     assert again.next_state.repetitions == 0
+
+    # Small interval at MIN_EASE_FACTOR must also keep Hard < Good < Easy distinct
+    small_low_ef = SrsState(interval_days=3, ease_factor=MIN_EASE_FACTOR, repetitions=2)
+    s_hard = schedule_next(small_low_ef, ReviewRating.HARD, today)
+    s_good = schedule_next(small_low_ef, ReviewRating.GOOD, today)
+    s_easy = schedule_next(small_low_ef, ReviewRating.EASY, today)
+    assert s_hard.next_state.interval_days < s_good.next_state.interval_days < s_easy.next_state.interval_days
 
 
 def test_format_interval_and_previews():
@@ -115,3 +123,101 @@ def test_format_interval_and_previews():
         ReviewRating.GOOD: "6d",
         ReviewRating.EASY: "8d",
     }
+
+
+def test_retry_does_not_stack_penalties_or_boost_ease():
+    today = date(2026, 12, 16)
+    first_miss = schedule_next(
+        SrsState(interval_days=10, ease_factor=2.5, repetitions=3, lapses=0, due_date=today),
+        ReviewRating.AGAIN,
+        today,
+    ).next_state
+    assert first_miss.ease_factor == 2.3
+    assert first_miss.lapses == 1
+    assert first_miss.due_date == today
+    assert first_miss.interval_days == 0
+
+    second_again = schedule_next(first_miss, ReviewRating.AGAIN, today, is_retry=True)
+    assert second_again.requeue_in_session is True
+    assert second_again.next_state.ease_factor == 2.3
+    assert second_again.next_state.lapses == 1
+    assert second_again.next_state.due_date == today
+    assert second_again.next_state.interval_days == 0
+
+    retry_hard = schedule_next(first_miss, ReviewRating.HARD, today, is_retry=True)
+    assert retry_hard.requeue_in_session is True
+    assert retry_hard.next_state.ease_factor == 2.3
+    assert retry_hard.next_state.lapses == 1
+    assert retry_hard.next_state.due_date == today
+
+    retry_good = schedule_next(first_miss, ReviewRating.GOOD, today, is_retry=True)
+    assert retry_good.requeue_in_session is False
+    assert retry_good.next_state.interval_days == 1
+    assert retry_good.next_state.repetitions == 1
+    assert retry_good.next_state.ease_factor == 2.3
+    assert retry_good.next_state.due_date == date(2026, 12, 17)
+
+    retry_easy = schedule_next(first_miss, ReviewRating.EASY, today, is_retry=True)
+    assert retry_easy.requeue_in_session is False
+    assert retry_easy.next_state.interval_days == RETRY_EASY_INTERVAL_DAYS
+    assert retry_easy.next_state.repetitions == 1
+    assert retry_easy.next_state.ease_factor == 2.3
+    assert retry_easy.next_state.due_date == date(2026, 12, 18)
+
+    assert preview_intervals(first_miss, today, is_retry=True) == {
+        ReviewRating.AGAIN: "Soon",
+        ReviewRating.HARD: "Later",
+        ReviewRating.GOOD: "1d",
+        ReviewRating.EASY: f"{RETRY_EASY_INTERVAL_DAYS}d",
+    }
+
+
+def test_overdue_bonus_extends_intervals_proportionally():
+    today = date(2026, 12, 26)
+    overdue_due = date(2026, 12, 6)  # 20 days overdue
+
+    # reps == 1, interval == 1, 20d overdue
+    rep1 = SrsState(interval_days=1, ease_factor=2.5, repetitions=1, due_date=overdue_due)
+    r1_hard = schedule_next(rep1, ReviewRating.HARD, today)
+    r1_good = schedule_next(rep1, ReviewRating.GOOD, today)
+    r1_easy = schedule_next(rep1, ReviewRating.EASY, today)
+    assert r1_hard.next_state.interval_days > 3
+    assert r1_good.next_state.interval_days > 6
+    assert r1_easy.next_state.interval_days > 8
+    assert r1_hard.next_state.interval_days < r1_good.next_state.interval_days < r1_easy.next_state.interval_days
+
+    # reps == 2, interval == 2, 20d overdue -> Good reflects 2 + 10 effective days * 2.5 = 30d
+    rep2 = SrsState(interval_days=2, ease_factor=2.5, repetitions=2, due_date=overdue_due)
+    r2_hard = schedule_next(rep2, ReviewRating.HARD, today)
+    r2_good = schedule_next(rep2, ReviewRating.GOOD, today)
+    r2_easy = schedule_next(rep2, ReviewRating.EASY, today)
+    assert r2_good.next_state.interval_days == 30
+    assert r2_hard.next_state.interval_days < r2_good.next_state.interval_days < r2_easy.next_state.interval_days
+
+
+def test_deterministic_interval_fuzz_preserves_order_and_matches_preview():
+    today = date(2026, 12, 16)
+    state = SrsState(interval_days=20, ease_factor=2.5, repetitions=3, due_date=today)
+
+    # Repeatable for the same seed and matches preview_intervals
+    seed = "card-abc:2026-12-16"
+    t1 = schedule_next(state, ReviewRating.GOOD, today, fuzz_seed=seed)
+    t2 = schedule_next(state, ReviewRating.GOOD, today, fuzz_seed=seed)
+    assert t1 == t2
+    previews = preview_intervals(state, today, fuzz_seed=seed)
+    assert previews[ReviewRating.GOOD] == format_interval(t1.next_state.interval_days)
+
+    # Distinct card seeds spread across multiple days while keeping Hard < Good < Easy
+    good_intervals = set()
+    for i in range(40):
+        card_seed = f"card-{i}:2026-12-16"
+        h = schedule_next(state, ReviewRating.HARD, today, fuzz_seed=card_seed).next_state.interval_days
+        g = schedule_next(state, ReviewRating.GOOD, today, fuzz_seed=card_seed).next_state.interval_days
+        e = schedule_next(state, ReviewRating.EASY, today, fuzz_seed=card_seed).next_state.interval_days
+        assert h < g < e
+        good_intervals.add(g)
+    assert len(good_intervals) > 1
+
+    # Brand-new card Easy stays at exact 4d even with a fuzz seed
+    fresh_easy = schedule_next(SrsState(), ReviewRating.EASY, today, fuzz_seed=seed)
+    assert fresh_easy.next_state.interval_days == 4

@@ -143,6 +143,10 @@ async def test_review_preferences_load_clamp_and_save(monkeypatch):
     assert ReviewPreferences.daily_new_limit == ReviewPreferences.DAILY_NEW_LIMIT_MAX
     assert ReviewPreferences.daily_review_limit == ReviewPreferences.DAILY_REVIEW_LIMIT_MIN
 
+    await ReviewPreferences.save_daily_new_limit(-5)
+    assert ReviewPreferences.daily_new_limit == 0
+    assert storage.data[DAILY_NEW_LIMIT_KEY] == "0"
+
 
 def test_routes_registered_in_drawer_and_deep_stack():
     assert REVIEW_ROUTE in DRAWER_ROUTES
@@ -1114,6 +1118,124 @@ def test_review_charts_stacked_due_and_planned_new_bars_and_legends():
     chart.set_data(due_only_days, daily_review_limit=10, upcoming_new_total=0)
     assert len(chart._body.content.controls) == 2
     assert "2 cards due over 14 days" in chart._body.content.controls[-1].value
+
+
+def test_review_hub_and_tile_show_new_cards_paused_when_daily_new_limit_is_zero():
+    _seed_sets()
+    ReviewPreferences.daily_new_limit = 0
+    ReviewPreferences.daily_review_limit = 50
+    page = SimpleNamespace(update=lambda: None)
+    AppSession.set_page(page)
+
+    hub = ReviewHubControl(page=page, width=360)
+    assert hub.summary_title.value == "New cards paused"
+    assert "Daily new cards limit is 0" in hub.summary_subtitle.value
+    assert "2 new available" in hub.summary_subtitle.value
+    assert hub.start_review_button.disabled is True
+    assert hub.review_more_new_button.visible is True
+    assert "Add 2 more new cards" in hub.review_more_new_button.content
+
+    tile = DailyReviewTile()
+    assert tile.title_text.value == "Daily review"
+    assert tile.subtitle_text.value == "New cards paused · 2 new available"
+
+
+def test_review_session_exclude_and_ctrl_z_undo_and_retry_preview():
+    from learning_app.data.review_service import build_review_queue, list_review_cards
+    from learning_app.ui.app_chrome import AppChrome
+
+    _seed_sets()
+    prev_appbar = AppChrome._appbar
+    prev_bottom = AppChrome._bottom_appbar
+    AppChrome._appbar = ft.AppBar()
+    AppChrome._bottom_appbar = ft.BottomAppBar()
+    dialogs = []
+    page = SimpleNamespace(
+        on_keyboard_event=None,
+        update=lambda: None,
+        show_dialog=dialogs.append,
+        width=800,
+        height=600,
+        window=SimpleNamespace(width=800, height=600),
+        platform=None,
+        route=REVIEW_SESSION_ROUTE,
+        padding=None,
+        views=[],
+    )
+    AppSession.set_page(page)
+
+    try:
+        session = ReviewSessionControl(page=page, width=360)
+        session.did_mount()
+        assert session.initial_count == 2
+        assert session.exclude_button.disabled is False
+        assert "Ctrl+Z" in session.undo_button.tooltip
+
+        first_id = session._current_item.card_id
+
+        # Exclude first card from inside the session
+        session.on_exclude_click()
+        assert session.initial_count == 1
+        assert session._current_item is not None
+        assert session._current_item.card_id != first_id
+        assert any(c.card_id == first_id for c in list_review_cards(status="excluded"))
+        assert len(dialogs) == 1
+
+        # Undo via Ctrl+Z restores excluded card back into session and DB
+        page.on_keyboard_event(SimpleNamespace(key="z", ctrl=True, meta=False, alt=False, page=page))
+        assert session.initial_count == 2
+        assert session._current_item.card_id == first_id
+        assert list_review_cards(status="excluded") == []
+
+        # Grade first card AGAIN, advance to second, grade GOOD, then inspect Retry preview
+        session.on_show_answer_click()
+        session.grade_current_card(ReviewRating.AGAIN)
+        # Undo via Ctrl+Z also reverts grades
+        page.on_keyboard_event(SimpleNamespace(key="Z", ctrl=True, meta=False, alt=False, page=page))
+        assert session._current_item.card_id == first_id
+        assert session.rating_counts[ReviewRating.AGAIN] == 0
+
+        # Re-grade AGAIN and move to the second card
+        session.on_show_answer_click()
+        session.grade_current_card(ReviewRating.AGAIN)
+        first_miss_ef = session.queue[-1].srs_state.ease_factor
+        first_miss_lapses = session.queue[-1].srs_state.lapses
+
+        # Complete second card so the Retry card becomes current
+        session.on_show_answer_click()
+        session.grade_current_card(ReviewRating.GOOD)
+        assert session._current_item.card_id == first_id
+        assert session.current_card_status_label == "Retry"
+
+        # Retry previews show Soon / Later / 1d / 2d
+        session.on_show_answer_click()
+        easy_col = session.rating_buttons[ReviewRating.EASY].content
+        assert easy_col.controls[1].value == "2d"
+
+        # Pressing AGAIN again on Retry does not stack EF or lapse penalties
+        session.grade_current_card(ReviewRating.AGAIN)
+        assert session._current_item.card_id == first_id
+        assert session._current_item.srs_state.ease_factor == first_miss_ef
+        assert session._current_item.srs_state.lapses == first_miss_lapses
+
+        # Excluding the very last card transitions to summary and disables exclude_button
+        session.on_exclude_click()
+        assert session._current_item is None
+        assert session.summary_container.visible is True
+        assert session.exclude_button.disabled is True
+        assert build_review_queue() == []
+
+        # Ctrl+Z from summary brings the excluded card back
+        page.on_keyboard_event(SimpleNamespace(key="z", ctrl=True, meta=False, alt=False, page=page))
+        assert session._current_item is not None
+        assert session._current_item.card_id == first_id
+        assert session.summary_container.visible is False
+        assert session.exclude_button.disabled is False
+
+        session.will_unmount()
+    finally:
+        AppChrome._appbar = prev_appbar
+        AppChrome._bottom_appbar = prev_bottom
 
 
 

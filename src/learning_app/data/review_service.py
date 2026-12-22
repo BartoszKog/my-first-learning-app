@@ -15,6 +15,7 @@ Rules:
 from __future__ import annotations
 
 import os
+import random
 from dataclasses import dataclass
 from datetime import date, timedelta
 
@@ -98,6 +99,15 @@ class ReviewUndoToken:
     previous_repetitions: int = 0
     previous_lapses: int = 0
     previous_last_reviewed_at: object = None
+    previous_excluded: bool = False
+
+
+@dataclass(frozen=True)
+class ReviewExcludeUndoToken:
+    """Snapshot allowing single-step undo of excluding a card during a session."""
+
+    card_id: str
+    existed_before: bool
     previous_excluded: bool = False
 
 
@@ -258,6 +268,45 @@ def enroll_card_if_known(
     return review
 
 
+def review_fuzz_seed(card_id: str, study_day: date) -> str:
+    """Return a deterministic fuzz seed shared by interval preview and grade persistence."""
+    return f"{card_id}:{study_day.isoformat()}"
+
+
+def _is_pending_retry_today(review: CardReview, today_iso: str) -> bool:
+    """Return whether ``review`` is an unfinished same-day relearning retry."""
+    return (
+        review.last_reviewed_at is not None
+        and int(review.interval_days or 0) == 0
+        and review.due_date == today_iso
+    )
+
+
+def _order_bucketed_entries(
+    entries: list[tuple[tuple, tuple, ReviewQueueItem]],
+    *,
+    shuffle: bool,
+    rng: random.Random | None,
+) -> list[ReviewQueueItem]:
+    """Order entries by ascending ``bucket_key``, shuffling within each bucket when enabled."""
+    if not entries:
+        return []
+    buckets: dict[tuple, list[tuple[tuple, ReviewQueueItem]]] = {}
+    for bucket_key, det_key, item in entries:
+        buckets.setdefault(bucket_key, []).append((det_key, item))
+
+    shuffler = rng if rng is not None else random
+    ordered: list[ReviewQueueItem] = []
+    for bucket_key in sorted(buckets):
+        bucket = buckets[bucket_key]
+        bucket.sort(key=lambda pair: pair[0])
+        items = [item for _, item in bucket]
+        if shuffle and len(items) > 1:
+            shuffler.shuffle(items)
+        ordered.extend(items)
+    return ordered
+
+
 def extra_due_batch_size(daily_review_limit: int | None = None) -> int:
     """Return the maximum number of due cards drawn in one extra review batch."""
     _, review_limit = _resolve_limits(None, daily_review_limit)
@@ -267,6 +316,8 @@ def extra_due_batch_size(daily_review_limit: int | None = None) -> int:
 def extra_new_batch_size(daily_new_limit: int | None = None) -> int:
     """Return the maximum number of new cards drawn in one extra review batch."""
     new_limit, _ = _resolve_limits(daily_new_limit, None)
+    if new_limit <= 0:
+        return EXTRA_NEW_BATCH_SIZE
     return max(1, min(new_limit, EXTRA_NEW_BATCH_SIZE))
 
 
@@ -348,7 +399,8 @@ def get_review_dashboard_summary(
             r.card_id: r for r in session.exec(select(CardReview)).all()
         }
 
-        due_today_total = 0
+        pending_retry_today = 0
+        due_today_unstarted = 0
         due_tomorrow_total = 0
         new_known_available = 0
         new_for_tomorrow = 0
@@ -373,9 +425,12 @@ def get_review_dashboard_summary(
                             new_for_tomorrow += 1
                         else:
                             new_for_future_after_tomorrow += 1
+                    elif _is_pending_retry_today(review, today_iso):
+                        pending_retry_today += 1
+                        due_tomorrow_total += 1
                     else:
                         if review.due_date <= today_iso:
-                            due_today_total += 1
+                            due_today_unstarted += 1
                         if review.due_date <= tomorrow_iso:
                             due_tomorrow_total += 1
                 elif (
@@ -398,14 +453,16 @@ def get_review_dashboard_summary(
     remaining_new_quota = max(0, new_limit - new_enrolled_today)
     remaining_total_quota = max(0, review_limit - reviewed_today)
 
-    due_capped = min(due_today_total, remaining_total_quota)
+    due_today_total = pending_retry_today + due_today_unstarted
+    due_capped = min(due_today_unstarted, remaining_total_quota)
     new_capped = min(
         new_known_available,
         remaining_new_quota,
         max(0, remaining_total_quota - due_capped),
     )
-    today_queue_count = due_capped + new_capped
-    extra_due_available = max(0, due_today_total - due_capped)
+    today_due_count = pending_retry_today + due_capped
+    today_queue_count = today_due_count + new_capped
+    extra_due_available = max(0, due_today_unstarted - due_capped)
     extra_new_available = max(0, new_known_available - new_capped)
     extra_available_count = extra_due_available + extra_new_available
 
@@ -433,7 +490,7 @@ def get_review_dashboard_summary(
         due_tomorrow_total=due_tomorrow_total,
         daily_new_limit=new_limit,
         daily_review_limit=review_limit,
-        today_due_count=due_capped,
+        today_due_count=today_due_count,
         today_new_count=new_capped,
         planned_new_tomorrow=planned_new_tomorrow,
         upcoming_new_total=upcoming_new_total,
@@ -539,7 +596,7 @@ def get_review_progress_stats(
                 continue
             if review is not None:
                 interval = int(review.interval_days or 0)
-                if review.last_reviewed_at is None or interval <= 0:
+                if review.last_reviewed_at is None:
                     new_count += 1
                 elif interval < MATURE_INTERVAL_DAYS:
                     young_count += 1
@@ -561,6 +618,8 @@ def get_review_progress_stats(
                             )
                         else:
                             new_after_forecast_end += 1
+                elif _is_pending_retry_today(review, today_iso):
+                    forecast_counts[tomorrow] += 1
                 else:
                     if review.due_date <= today_iso:
                         due_today_total += 1
@@ -594,7 +653,7 @@ def get_review_progress_stats(
 
             day_cards = cards_by_day.setdefault(log_day, set())
             day_cards.add(row.card_id)
-            if row.is_new_enrollment or int(row.interval_before or 0) == 0:
+            if row.is_new_enrollment:
                 new_cards_by_day.setdefault(log_day, set()).add(row.card_id)
 
     remaining_new_quota = max(0, new_limit - new_enrolled_today)
@@ -732,6 +791,8 @@ def build_review_queue(
     file_name: str | None = None,
     ignore_daily_cap: bool = False,
     extra_mode: str | None = None,
+    shuffle: bool = True,
+    rng: random.Random | None = None,
 ) -> list[ReviewQueueItem]:
     """Build the ordered queue of flashcards for a review session."""
     ensure_db()
@@ -762,8 +823,9 @@ def build_review_queue(
             r.card_id: r for r in session.exec(select(CardReview)).all()
         }
 
-        due_entries: list[tuple[tuple, ReviewQueueItem]] = []
-        new_entries: list[tuple[tuple, ReviewQueueItem]] = []
+        retry_entries: list[tuple[tuple, tuple, ReviewQueueItem]] = []
+        due_entries: list[tuple[tuple, tuple, ReviewQueueItem]] = []
+        new_entries: list[tuple[tuple, tuple, ReviewQueueItem]] = []
 
         for card in cards:
             learning_set = sets_by_id[card.set_id]
@@ -781,7 +843,28 @@ def build_review_queue(
                         is_first_review=True,
                     )
                     new_entries.append(
-                        ((0, review.due_date, card.position, card.id), item)
+                        (
+                            (0, review.due_date),
+                            (0, review.due_date, card.position, card.id),
+                            item,
+                        )
+                    )
+                elif _is_pending_retry_today(review, today_iso):
+                    item = _to_queue_item(
+                        card,
+                        learning_set,
+                        srs_state=_state_from_review(review),
+                        is_new_enrollment=False,
+                        has_existing_review=True,
+                        is_first_review=False,
+                        in_session_requeue=True,
+                    )
+                    retry_entries.append(
+                        (
+                            (0,),
+                            (card.position, card.id),
+                            item,
+                        )
                     )
                 else:
                     item = _to_queue_item(
@@ -793,7 +876,11 @@ def build_review_queue(
                         is_first_review=False,
                     )
                     due_entries.append(
-                        ((review.due_date, review.interval_days, card.position, card.id), item)
+                        (
+                            (review.due_date,),
+                            (review.due_date, review.interval_days, card.position, card.id),
+                            item,
+                        )
                     )
             elif is_card_known(card):
                 item = _to_queue_item(
@@ -805,15 +892,18 @@ def build_review_queue(
                     is_first_review=True,
                 )
                 new_entries.append(
-                    ((1, learning_set.title.lower(), card.position, card.id), item)
+                    (
+                        (1, ""),
+                        (1, learning_set.title.lower(), card.position, card.id),
+                        item,
+                    )
                 )
 
         reviewed_today, new_enrolled_today = _today_log_counts(session, today_iso)
 
-    due_entries.sort(key=lambda pair: pair[0])
-    new_entries.sort(key=lambda pair: pair[0])
-    due_items = [item for _, item in due_entries]
-    new_items = [item for _, item in new_entries]
+    retry_items = _order_bucketed_entries(retry_entries, shuffle=shuffle, rng=rng)
+    due_items = _order_bucketed_entries(due_entries, shuffle=shuffle, rng=rng)
+    new_items = _order_bucketed_entries(new_entries, shuffle=shuffle, rng=rng)
 
     if resolved_extra == "due":
         return due_items[: extra_due_batch_size(review_limit)]
@@ -832,7 +922,7 @@ def build_review_queue(
     selected_due = due_items[:remaining_total]
     slots_left = max(0, remaining_total - len(selected_due))
     selected_new = new_items[: min(remaining_new, slots_left)]
-    return selected_due + selected_new
+    return retry_items + selected_due + selected_new
 
 
 def record_review_grade(
@@ -841,6 +931,8 @@ def record_review_grade(
     *,
     today: date | None = None,
     is_new_enrollment: bool = False,
+    is_retry: bool | None = None,
+    apply_fuzz: bool = True,
 ) -> tuple[ReviewUndoToken, SrsState, bool]:
     """Persist one flashcard rating immediately and return an Undo token.
 
@@ -875,7 +967,21 @@ def record_review_grade(
             prev_last = None
             prev_excluded = False
 
-        transition = schedule_next(current_state, rating, study_day)
+        if is_retry is not None:
+            effective_is_retry = bool(is_retry)
+        else:
+            effective_is_retry = existing is not None and _is_pending_retry_today(
+                existing, today_iso
+            )
+
+        fuzz_seed = review_fuzz_seed(str(card_id), study_day) if apply_fuzz else None
+        transition = schedule_next(
+            current_state,
+            rating,
+            study_day,
+            is_retry=effective_is_retry,
+            fuzz_seed=fuzz_seed,
+        )
         next_state = transition.next_state
         next_due_iso = (
             next_state.due_date.isoformat()
@@ -955,6 +1061,63 @@ def undo_review_grade(token: ReviewUndoToken) -> None:
                 review.repetitions = token.previous_repetitions
                 review.lapses = token.previous_lapses
                 review.last_reviewed_at = token.previous_last_reviewed_at
+                review.excluded = token.previous_excluded
+                session.add(review)
+        else:
+            if review is not None:
+                session.delete(review)
+
+
+def exclude_card_from_review(
+    card_id: str,
+    *,
+    today: date | None = None,
+) -> ReviewExcludeUndoToken | None:
+    """Exclude ``card_id`` from daily reviews and return a single-step Undo token."""
+    ensure_db()
+    study_day = today if today is not None else local_review_day()
+    today_iso = study_day.isoformat()
+    with _session() as session:
+        card = session.get(Card, str(card_id))
+        if card is None:
+            return None
+        review = session.get(CardReview, card.id)
+        if review is None:
+            session.add(
+                CardReview(
+                    card_id=card.id,
+                    due_date=today_iso,
+                    interval_days=0,
+                    ease_factor=DEFAULT_EASE_FACTOR,
+                    repetitions=0,
+                    lapses=0,
+                    last_reviewed_at=None,
+                    enrolled_at=_utc_now(),
+                    excluded=True,
+                )
+            )
+            return ReviewExcludeUndoToken(
+                card_id=card.id,
+                existed_before=False,
+                previous_excluded=False,
+            )
+        prev_excluded = bool(review.excluded)
+        review.excluded = True
+        session.add(review)
+        return ReviewExcludeUndoToken(
+            card_id=card.id,
+            existed_before=True,
+            previous_excluded=prev_excluded,
+        )
+
+
+def undo_card_review_exclusion(token: ReviewExcludeUndoToken) -> None:
+    """Revert the database effect of ``exclude_card_from_review``."""
+    ensure_db()
+    with _session() as session:
+        review = session.get(CardReview, token.card_id)
+        if token.existed_before:
+            if review is not None:
                 review.excluded = token.previous_excluded
                 session.add(review)
         else:
@@ -1197,6 +1360,7 @@ def _to_queue_item(
     is_new_enrollment: bool,
     has_existing_review: bool,
     is_first_review: bool = False,
+    in_session_requeue: bool = False,
 ) -> ReviewQueueItem:
     return ReviewQueueItem(
         card_id=card.id,
@@ -1216,6 +1380,7 @@ def _to_queue_item(
         is_new_enrollment=is_new_enrollment,
         has_existing_review=has_existing_review,
         is_first_review=is_first_review,
+        in_session_requeue=in_session_requeue,
     )
 
 

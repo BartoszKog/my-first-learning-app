@@ -187,3 +187,6 @@ storage/
 .cursor/*
 !.cursor/environment.json
 !.cursor/mcp.json
+
+# temporary mobile UI audit screenshots
+.ui_snapshots/

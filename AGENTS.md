@@ -51,12 +51,12 @@ Flet 1.x has breaking changes compared to older 0.2x/0.8x releases, and some Flu
    ```bash
    uv run python scripts/flet_api.py api Button
    uv run python scripts/flet_api.py api Text --query overflow
-   uv run python scripts/flet_api.py controls --category input --limit 30
+   uv run python scripts/flet_api.py controls --query slider
    uv run python scripts/flet_api.py icon settings --family material
    uv run python scripts/flet_api.py enum Icons --has CHECK
    uv run python scripts/flet_api.py cli run
    ```
-3. Treat a `"not found"` response as definitive for the installed Flet version.
+3. Treat a `"not found"` response for a **symbol name** (`api <Name>` / `get_api(name)`) as definitive for the installed Flet version. A `"has no member"` response to `--member` / `member=` is **not** definitive, because it ignores inherited members (e.g. `Button.expand`): check properties, events, and methods with `--query` / `query=`, which also searches base classes.
 4. Always check whether a method is `async` (must be awaited inside `async def`) and whether a symbol lives in an extension package (`package != "flet"`).
 
 ## Visual Mobile UI Verification

@@ -1,0 +1,74 @@
+name: CI
+
+on:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@v3
+        with:
+          enable-cache: true
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+
+      - name: Install dependencies
+        run: uv sync --all-groups --frozen
+
+      - name: Run tests
+        run: uv run pytest
+
+      - name: Lint changed Python files
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [ -n "${GITHUB_BASE_REF:-}" ]; then
+            git fetch --no-tags --depth=1 origin "${GITHUB_BASE_REF}" || true
+            mapfile -d '' changed_py < <(
+              git diff -z --name-only --diff-filter=ACMR "origin/${GITHUB_BASE_REF}...HEAD" -- '*.py'
+            )
+          else
+            mapfile -d '' changed_py < <(
+              git diff -z --name-only --diff-filter=ACMR "HEAD~1...HEAD" -- '*.py'
+            )
+          fi
+
+          if [ "${#changed_py[@]}" -eq 0 ]; then
+            echo "No changed Python files to lint."
+            exit 0
+          fi
+
+          printf 'Linting %d changed Python file(s):\n' "${#changed_py[@]}"
+          printf '  %s\n' "${changed_py[@]}"
+          uv run ruff check "${changed_py[@]}"
+
+      - name: Build docs and fail on broken links or doc warnings
+        shell: bash
+        run: |
+          set -euo pipefail
+          NO_MKDOCS_2_WARNING=1 uv run mkdocs build 2>&1 | tee /tmp/mkdocs.log
+          # Enforce strict doc checks (broken links, missing nav pages, invalid
+          # mkdocstrings references) while ignoring pre-existing griffe missing-type
+          # annotation warnings in legacy docstrings.
+          if grep -E '^WARNING -' /tmp/mkdocs.log | grep -Ev 'griffe:.*No type or annotation'; then
+            echo "MkDocs reported non-griffe warnings (e.g. broken links or invalid references)." >&2
+            exit 1
+          fi

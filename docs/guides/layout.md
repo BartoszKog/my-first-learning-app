@@ -140,6 +140,15 @@ dimensions belong in `ui/layout_tokens.py` and `LayoutMetrics`;
 the screen only chooses the relevant metric and applies it to its own
 children.
 
+### Using scrollable `Column` for dynamic lists
+
+Use `ft.ListView(expand=True)` (keeping its default
+`build_controls_on_demand=True`) for dynamic or potentially long lists such as
+learning sets, word rows, cards, or search results. A scrollable `ft.Column`
+builds every child up front and degrades scroll performance on mobile. Never
+nest a `ListView` inside a scrollable `Column`; reserve `ft.Column` for small,
+fixed sections.
+
 For generated contracts, see the
 [Layout host API](../reference/layout_host.md),
 [Layout metrics API](../reference/layout_metrics.md), and

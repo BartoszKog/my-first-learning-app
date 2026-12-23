@@ -12,15 +12,19 @@ Examples:
 
     # Stress-test narrow phones (320x568), dark mode, and scrolled lower sections:
     uv run python scripts/ui_snapshot.py --start --seed --all-viewports \
-        --themes light dark --scroll-steps 2 --routes / /settings
+        --theme light dark --scroll-steps 2 --routes / /settings
 
-    # Attach to an already running Flet web server on port 8000:
+    # Attach to an already running Flet web server (shows that server's own data):
     uv run python scripts/ui_snapshot.py --url http://127.0.0.1:8000
+
+Routes that the app did not actually open are reported as FAILED, produce no PNG,
+and make the script exit with code 1.
 """
 
 from __future__ import annotations
 
 import argparse
+import json
 import os
 import re
 import subprocess
@@ -30,7 +34,7 @@ import urllib.error
 import urllib.parse
 import urllib.request
 from pathlib import Path
-from typing import NamedTuple
+from typing import Any, NamedTuple
 
 
 class Viewport(NamedTuple):
@@ -46,10 +50,13 @@ DEFAULT_VIEWPORTS = [
 
 NARROW_VIEWPORT = Viewport("phone-narrow-320x568", 320, 568)
 
+REPO_ROOT = Path(__file__).resolve().parents[1]
+ROUTE_TIMEOUT_S = 10.0
+
 
 def _discover_routes(include_deep: bool, stress_file: str) -> list[str]:
     """Read canonical routes from ``learning_app.ui.route_paths`` for the active branch."""
-    src_dir = str((Path(__file__).resolve().parents[1] / "src").resolve())
+    src_dir = str(REPO_ROOT / "src")
     if src_dir not in sys.path:
         sys.path.insert(0, src_dir)
 
@@ -132,45 +139,80 @@ def _wait_for_server(url: str, timeout_s: float, proc: subprocess.Popen[str] | N
     raise TimeoutError(f"Flet web server did not become ready at {url} within {timeout_s:.0f}s.")
 
 
-def _start_flet_web(
-    port: int,
-    log_path: Path,
-    *,
-    data_dir: Path | None = None,
-) -> subprocess.Popen[str]:
+def _start_flet_web(port: int, log_path: Path, *, data_dir: Path) -> subprocess.Popen[str]:
+    """Start the app on ``port`` with its storage in ``data_dir``.
+
+    Runs ``src/main.py`` directly because ``flet run`` overwrites
+    ``FLET_APP_STORAGE_DATA`` with ``.flet/storage/data``, hiding seeded sets.
+    """
+    data_dir = data_dir.resolve()
+    temp_dir = data_dir / "temp"
+    temp_dir.mkdir(parents=True, exist_ok=True)
+
     env = os.environ.copy()
     env.pop("DISPLAY", None)
     env["FLET_FORCE_WEB_SERVER"] = "true"
+    env["FLET_SERVER_IP"] = "127.0.0.1"
+    env["FLET_SERVER_PORT"] = str(port)
+    env["FLET_APP_STORAGE_DATA"] = str(data_dir)
+    env["FLET_APP_STORAGE_TEMP"] = str(temp_dir)
     env["PYTHONUNBUFFERED"] = "1"
-    if data_dir is not None:
-        env["FLET_APP_STORAGE_DATA"] = str(data_dir.resolve())
-    cmd = [
-        sys.executable,
-        "-m",
-        "flet.cli",
-        "run",
-        "--web",
-        "--host",
-        "127.0.0.1",
-        "--port",
-        str(port),
-        ".",
-    ]
+
     log_path.parent.mkdir(parents=True, exist_ok=True)
-    log_file = log_path.open("w", encoding="utf-8")
-    return subprocess.Popen(
-        cmd,
-        stdout=log_file,
-        stderr=subprocess.STDOUT,
-        env=env,
-        text=True,
+    with log_path.open("w", encoding="utf-8") as log_file:
+        return subprocess.Popen(
+            [sys.executable, str(REPO_ROOT / "src" / "main.py")],
+            stdout=log_file,
+            stderr=subprocess.STDOUT,
+            cwd=data_dir,
+            env=env,
+            text=True,
+        )
+
+
+def _wait_until_settled(page: Any, wait_ms: int) -> bytes:
+    """Wait ``wait_ms``, then until two consecutive frames match; return the last frame."""
+    page.wait_for_timeout(wait_ms)
+    frame = page.screenshot()
+    deadline = time.monotonic() + ROUTE_TIMEOUT_S
+    while time.monotonic() < deadline:
+        page.wait_for_timeout(300)
+        current = page.screenshot()
+        if current == frame:
+            break
+        frame = current
+    return frame
+
+
+def _open_route(page: Any, base_url: str, route: str, wait_ms: int) -> str | None:
+    """Load the app and navigate to ``route``; return an error if it did not open.
+
+    The app always resets to ``/`` on startup, so opening a deep URL directly
+    shows Home. Navigation therefore happens through browser history once the
+    app is running.
+    """
+    page.goto(f"{base_url.rstrip('/')}/", wait_until="domcontentloaded", timeout=60_000)
+    page.wait_for_selector("flt-glass-pane, flutter-view, canvas", timeout=30_000)
+    home_frame = _wait_until_settled(page, wait_ms)
+    if route == "/":
+        return None
+
+    page.evaluate(
+        """route => {
+            history.pushState({}, "", route);
+            window.dispatchEvent(new PopStateEvent("popstate", { state: {} }));
+        }""",
+        route,
     )
+    frame = _wait_until_settled(page, wait_ms)
 
-
-def _route_url(base_url: str, route: str) -> str:
-    base = base_url.rstrip("/")
-    normalized = route if route.startswith("/") else f"/{route}"
-    return f"{base}/#{normalized}" if normalized != "/" else f"{base}/"
+    # A rejected route (unknown path, missing set) makes the app rewrite the URL.
+    opened = urllib.parse.urlsplit(page.url).path
+    if opened != urllib.parse.urlsplit(route).path:
+        return f"app redirected to {opened}"
+    if frame == home_frame:
+        return "screen is identical to Home"
+    return None
 
 
 def _capture_screenshots(
@@ -182,7 +224,8 @@ def _capture_screenshots(
     wait_ms: int,
     dpr: float,
     scroll_steps: int,
-) -> list[Path]:
+) -> tuple[list[Path], list[str]]:
+    """Capture every route and return saved PNG paths plus routes that failed to open."""
     try:
         from playwright.sync_api import sync_playwright
     except ImportError as exc:
@@ -193,6 +236,7 @@ def _capture_screenshots(
 
     out_dir.mkdir(parents=True, exist_ok=True)
     saved: list[Path] = []
+    failed: list[str] = []
     console_errors: list[str] = []
 
     with sync_playwright() as p:
@@ -214,6 +258,11 @@ def _capture_screenshots(
                         device_scale_factor=dpr,
                         color_scheme=theme,
                     )
+                    # The app reads its theme from SharedPreferences (localStorage on
+                    # web), not from the browser's color scheme.
+                    context.add_init_script(
+                        f"localStorage.setItem('flutter.theme_mode', {json.dumps(json.dumps(theme))});"
+                    )
                     page = context.new_page()
                     label = f"{vp.label}/{theme}"
                     page.on(
@@ -228,13 +277,15 @@ def _capture_screenshots(
                     )
 
                     for route in routes:
-                        target = _route_url(base_url, route)
-                        page.goto(target, wait_until="domcontentloaded", timeout=60_000)
-                        page.wait_for_selector("flt-glass-pane, flutter-view, canvas", timeout=30_000)
-                        page.wait_for_timeout(wait_ms)
-
                         slug = _slugify_route(route)
                         dest = out_dir / f"{vp.label}__{theme}__{slug}.png"
+                        error = _open_route(page, base_url, route, wait_ms)
+                        if error is not None:
+                            dest.unlink(missing_ok=True)
+                            failed.append(f"[{label}] {route}: {error}")
+                            print(f"FAILED {route}  ({label}): {error}", file=sys.stderr)
+                            continue
+
                         page.screenshot(path=str(dest), full_page=False)
                         saved.append(dest)
                         print(f"SAVED {dest}  (viewport={vp.width}x{vp.height}, theme={theme}, route={route})")
@@ -262,7 +313,7 @@ def _capture_screenshots(
         for line in console_errors[:20]:
             print(f"  {line}", file=sys.stderr)
 
-    return saved
+    return saved, failed
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -283,12 +334,12 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "--start",
         action="store_true",
-        help="Automatically start `flet run --web` and stop it when finished.",
+        help="Start the web app with isolated storage and stop it when finished.",
     )
     parser.add_argument(
         "--seed",
         action="store_true",
-        help="Seed an isolated FLET_APP_STORAGE_DATA dir with demo + long-text stress sets before capture.",
+        help="Seed the isolated storage with demo + long-text stress sets (requires --start).",
     )
     parser.add_argument(
         "--reset-seed",
@@ -299,7 +350,7 @@ def build_parser() -> argparse.ArgumentParser:
         "--data-dir",
         type=Path,
         default=None,
-        help="Custom FLET_APP_STORAGE_DATA dir when using --start/--seed (default: <out-dir>/seed_data).",
+        help="Storage dir for --start (default: <out-dir>/seed_data with --seed, else <out-dir>/empty_data).",
     )
     parser.add_argument(
         "--include-deep",
@@ -330,7 +381,7 @@ def build_parser() -> argparse.ArgumentParser:
         nargs="+",
         choices=["light", "dark"],
         default=["light"],
-        help="One or both emulated color schemes, e.g. `--theme light dark` (default: light).",
+        help="One or both app themes, e.g. `--theme light dark` (default: light).",
     )
     parser.add_argument(
         "--scroll-steps",
@@ -348,7 +399,7 @@ def build_parser() -> argparse.ArgumentParser:
         "--wait-ms",
         type=int,
         default=2500,
-        help="Milliseconds to wait after Flutter canvas mounts before taking screenshot.",
+        help="Minimum milliseconds to wait after app load and after navigation (default: 2500).",
     )
     parser.add_argument(
         "--out-dir",
@@ -366,20 +417,25 @@ def build_parser() -> argparse.ArgumentParser:
 
 
 def main(argv: list[str] | None = None) -> int:
-    args = build_parser().parse_args(argv)
-    base_url = args.url or f"http://127.0.0.1:{args.port}"
-
+    parser = build_parser()
+    args = parser.parse_args(argv)
     should_seed = args.seed or args.reset_seed
-    data_dir: Path | None = args.data_dir
-    if should_seed and data_dir is None:
-        data_dir = args.out_dir / "seed_data"
+    if args.start and args.url:
+        parser.error("--start launches its own server; use --port instead of --url.")
+    if should_seed and not args.start:
+        parser.error("--seed requires --start: a running server keeps using its own storage.")
+
+    base_url = args.url or f"http://127.0.0.1:{args.port}"
+    if args.start and _server_ready(base_url):
+        parser.error(f"Port {args.port} is already in use; pick another one with --port.")
+    data_dir: Path = args.data_dir or args.out_dir / ("seed_data" if should_seed else "empty_data")
 
     scripts_dir = str(Path(__file__).resolve().parent)
     if scripts_dir not in sys.path:
         sys.path.insert(0, scripts_dir)
     from seed_ui_audit_data import STRESS_DEFINITIONS_FILE, seed_audit_data
 
-    if should_seed and data_dir is not None:
+    if should_seed:
         summary = seed_audit_data(data_dir, reset=args.reset_seed)
         print(
             f"Seeded isolated audit storage at {data_dir.resolve()} "
@@ -397,19 +453,19 @@ def main(argv: list[str] | None = None) -> int:
 
     proc: subprocess.Popen[str] | None = None
     try:
-        if args.start and not _server_ready(base_url):
+        if args.start:
             log_path = args.out_dir / "flet-web.log"
             proc = _start_flet_web(args.port, log_path, data_dir=data_dir)
             _wait_for_server(base_url, args.startup_timeout, proc)
         elif not _server_ready(base_url):
             print(
                 f"No Flet web server listening at {base_url}. "
-                "Pass --start to launch it automatically, or start `flet run --web` first.",
+                "Pass --start to launch the app automatically.",
                 file=sys.stderr,
             )
             return 1
 
-        saved = _capture_screenshots(
+        saved, failed = _capture_screenshots(
             base_url=base_url,
             routes=routes,
             viewports=viewports,
@@ -420,6 +476,11 @@ def main(argv: list[str] | None = None) -> int:
             scroll_steps=args.scroll_steps,
         )
         print(f"\nCaptured {len(saved)} screenshot(s) in {args.out_dir}")
+        if failed:
+            print(f"{len(failed)} route(s) did not open and were NOT captured:", file=sys.stderr)
+            for line in failed:
+                print(f"  {line}", file=sys.stderr)
+            return 1
         return 0
     finally:
         if proc is not None and proc.poll() is None:

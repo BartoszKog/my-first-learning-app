@@ -39,10 +39,12 @@ Use `scripts/ui_snapshot.py` (which uses `scripts/seed_ui_audit_data.py` to popu
   ```bash
   uv run python scripts/ui_snapshot.py --start --seed --theme light dark --routes / /settings
   ```
-- **Attach to an already running Flet web server** (e.g. port `8000` in Cursor cloud — seed first if DB is empty):
+- **Attach to an already running Flet web server** (e.g. port `8000` in Cursor cloud). This shows that server's own data, usually an empty database, and cannot be combined with `--seed`; prefer `--start --seed`, which uses its own port `8550`:
   ```bash
   uv run python scripts/ui_snapshot.py --url http://127.0.0.1:8000 --all-viewports
   ```
+
+**Check the exit code and output.** The script exits with code `1` and prints `FAILED <route>` for every route the app did not open; those routes have no PNG and count as **not verified**. If Playwright is missing, run `uv pip install playwright && uv run playwright install chromium`.
 
 > **Why `--all-viewports` matters:** Testing at `320x568` approximates a `360px` phone with Android/iOS system font scaling (`1.15x–1.3x`) and catches tight button rows before real users hit them.
 

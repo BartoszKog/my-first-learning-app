@@ -11,16 +11,30 @@ Shared instructions for AI coding agents working on **Word Learning Application*
 - Tests: `tests/` (`pytest` with `asyncio_mode = "auto"`).
 - Linter: `ruff`.
 
-### Dependency Pinning Note
+## Documentation Map (Read Before Editing)
 
-Do **not** casually bump `pydantic`, `sqlmodel`, `SQLAlchemy`, or `greenlet` in `pyproject.toml`:
-they are pinned to versions that have compatible wheels on `pypi.flet.dev` for mobile builds.
+| Area | Reference |
+| --- | --- |
+| Adding or wiring a screen | `docs/guides/adding-a-screen.md`, `docs/architecture/routing-and-screens.md` |
+| Wrappers, responsive sizing, `LayoutMetrics` | `docs/guides/layout.md` |
+| Navigation, routes, drawers, back stack | `docs/guides/navigation.md` |
+| Preferences, SQLite store, app session | `docs/guides/state-and-persistence.md`, `docs/architecture/data-and-storage.md` |
+| CSV import / export validation | `docs/guides/import-export.md` |
+| Queuing & learning algorithm | `docs/concepts/learning-algorithm.md` |
+
+## Project & Mobile Guardrails
+
+- **List performance (`ListView` vs `Column`):** For dynamic or potentially long lists (sets, words, cards, search results), use `ft.ListView` (`expand=True`, default `build_controls_on_demand=True`) — never `ft.Column(scroll=...)` — and never nest a `ListView` inside a scrollable `Column`. Reserve `ft.Column` for small, fixed sections.
+- **Storage paths:** Resolve user files, SQLite DB, and TTS cache strictly through `FilePathManager` (`src/learning_app/data/file_path_manager.py`), never bare CWD-relative paths.
+- **Dependencies & mobile wheels:** Do **not** casually bump `pydantic`, `sqlmodel`, `SQLAlchemy`, or `greenlet` in `pyproject.toml` (pinned to wheels on `pypi.flet.dev` for mobile builds). When adding any new dependency, verify it is pure-Python or ships a compatible wheel on `pypi.flet.dev`.
+- **Docs verification:** Whenever you edit `docs/` or Python docstrings referenced by `mkdocstrings`, run `uv run mkdocs build` and ensure zero new warnings (no broken links, missing nav entries, or new `griffe` warnings on touched files).
 
 ## Common Commands
 
 ```bash
 uv run pytest
 uv run ruff check <changed_files>
+uv run mkdocs build
 uv run flet run .
 ```
 
@@ -45,4 +59,4 @@ Flet 1.x has breaking changes compared to older 0.2x/0.8x releases, and some Flu
 
 ## Visual Mobile UI Verification
 
-Whenever you modify layouts, typography, buttons, or responsive spacing — or when asked to check the UI on phone screens — follow the skill at `.agents/skills/mobile-ui-audit/SKILL.md`.
+Whenever you modify layouts, typography, buttons, dialogs, or responsive spacing — or when asked to check the UI on phone screens — follow `.agents/skills/mobile-ui-audit/SKILL.md` (use `scripts/ui_snapshot.py --start --seed --include-deep --all-viewports` so cloud runs audit seeded worst-case data instead of an empty database).

@@ -38,6 +38,8 @@ uv run mkdocs build
 uv run flet run .
 ```
 
+`flet-web`, `flet-mcp`, and `playwright` are installed on top of `uv.lock`, so a plain `uv sync` removes them. In cloud environments always use `uv sync --all-groups --frozen --inexact`.
+
 ## Mandatory Flet API Verification (No Guessing)
 
 Flet 1.x has breaking changes compared to older 0.2x/0.8x releases, and some Flutter widget names do not exist in Flet. **Never guess Flet controls, properties, events, dataclasses, enums, icons, or CLI flags from memory.**
@@ -59,4 +61,4 @@ Flet 1.x has breaking changes compared to older 0.2x/0.8x releases, and some Flu
 
 ## Visual Mobile UI Verification
 
-Whenever you modify layouts, typography, buttons, dialogs, or responsive spacing — or when asked to check the UI on phone screens — follow `.agents/skills/mobile-ui-audit/SKILL.md` (use `scripts/ui_snapshot.py --start --seed --include-deep --all-viewports` so cloud runs audit seeded worst-case data instead of an empty database).
+Whenever you modify layouts, typography, buttons, dialogs, or responsive spacing — or when asked to check the UI on phone screens — follow `.agents/skills/mobile-ui-audit/SKILL.md` (use `scripts/ui_snapshot.py --start --seed --include-deep --all-viewports` so cloud runs audit seeded worst-case data instead of an empty database). A route reported as `FAILED` was not captured and must not be described as verified.

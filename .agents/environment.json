@@ -1,0 +1,3 @@
+{
+  "install": "DEBIAN_FRONTEND=noninteractive bash scripts/setup_cloud_env.sh"
+}

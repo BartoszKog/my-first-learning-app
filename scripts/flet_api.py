@@ -6,7 +6,7 @@ environments where a stdio MCP server is unavailable (such as cloud sandboxes).
 Examples:
     uv run python scripts/flet_api.py api Button
     uv run python scripts/flet_api.py api Text --query overflow
-    uv run python scripts/flet_api.py controls --category input --limit 30
+    uv run python scripts/flet_api.py controls --query slider
     uv run python scripts/flet_api.py icon settings --family material
     uv run python scripts/flet_api.py enum Icons --query ARROW --limit 10
     uv run python scripts/flet_api.py enum TextOverflow --has ELLIPSIS
@@ -168,16 +168,18 @@ def _cmd_controls(args: argparse.Namespace) -> int:
         return 0
 
     store = api_store_cls()
-    items = store.list_controls(category=args.category, kind=args.kind, limit=args.limit)
+    # Limit after filtering: the store would otherwise cut the list before the search.
+    items = store.list_controls(category=args.category, kind=args.kind, limit=sys.maxsize)
     if args.query:
         q = args.query.lower()
-        items = [
+        by_name = [item for item in items if q in item["name"].lower()]
+        by_summary = [
             item
             for item in items
-            if q in str(item.get("name", "")).lower()
-            or q in str(item.get("description", "")).lower()
+            if item not in by_name and q in " ".join(item["summary"].split()).lower()
         ]
-    print(json.dumps(items, indent=2, ensure_ascii=False))
+        items = by_name + by_summary
+    print(json.dumps(items[: args.limit], indent=2, ensure_ascii=False))
     return 0
 
 
@@ -255,15 +257,15 @@ def build_parser() -> argparse.ArgumentParser:
 
     p_api = sub.add_parser("api", help="Inspect a Flet control, service, dataclass, event, or enum.")
     p_api.add_argument("name", help="Symbol name (e.g. Button, Text, ButtonStyle, Icons).")
-    p_api.add_argument("--member", help="Exact member name for full docstring and type.")
-    p_api.add_argument("--query", help="Filter members by case-insensitive substring.")
+    p_api.add_argument("--member", help="Exact own (not inherited) member name for full docstring and type.")
+    p_api.add_argument("--query", help="Filter own and inherited members by case-insensitive substring.")
     p_api.add_argument("--json", action="store_true", help="Output raw JSON instead of compact text.")
     p_api.set_defaults(func=_cmd_api)
 
     p_controls = sub.add_parser("controls", help="List available Flet controls and services.")
-    p_controls.add_argument("--category", help="Optional category (e.g. input, layout, navigation).")
+    p_controls.add_argument("--category", help="Optional category; most controls have none, so prefer --query.")
     p_controls.add_argument("--kind", choices=["control", "service"], help="Filter by control/service.")
-    p_controls.add_argument("--query", help="Filter listed items by substring.")
+    p_controls.add_argument("--query", help="Search names and summaries by substring.")
     p_controls.add_argument("--limit", type=int, default=50, help="Max results (default: 50).")
     p_controls.set_defaults(func=_cmd_controls)
 

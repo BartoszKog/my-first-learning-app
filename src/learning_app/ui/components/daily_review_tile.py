@@ -31,7 +31,7 @@ class DailyReviewTile(ft.Card):
             tooltip="Open Daily reviews",
             on_click=self.on_manage_click,
         )
-        self.title_text = ft.Text(self._title_label(), size=18, weight=ft.FontWeight.BOLD)
+        self.title_text = ft.Text(self._title_label(), size=16, weight=ft.FontWeight.BOLD)
         self.subtitle_text = ft.Text(self._subtitle_label(), size=13)
         self.list_tile = ft.ListTile(
             leading=leading_icon,
@@ -39,6 +39,8 @@ class DailyReviewTile(ft.Card):
             subtitle=self.subtitle_text,
             trailing=self.manage_button,
             on_click=self.on_tile_click,
+            content_padding=ft.Padding.only(left=12, right=4, top=4, bottom=4),
+            horizontal_spacing=10,
             min_height=72,
         )
         self.content = self.list_tile

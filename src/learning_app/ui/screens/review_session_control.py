@@ -140,12 +140,26 @@ class ReviewSessionControl(RoutableScreenMixin, ft.Column):
             tooltip="Back (Ctrl+B)",
             on_click=self.on_back_click,
         )
-        self.set_chip_text = ft.Text("Daily review", size=12)
-        self.set_chip = ft.Chip(
-            label=self.set_chip_text,
-            leading=ft.Icon(ft.Icons.STYLE, size=16),
-            show_checkmark=False,
+        self._set_chip_icon = ft.Icon(ft.Icons.STYLE, size=15)
+        self.set_chip_text = ft.Text(
+            "Daily review",
+            size=12,
+            weight=ft.FontWeight.W_500,
+            max_lines=1,
+            overflow=ft.TextOverflow.ELLIPSIS,
+            expand=True,
         )
+        self.set_chip = ft.Container(
+            content=ft.Row(
+                [self._set_chip_icon, self.set_chip_text],
+                spacing=6,
+                vertical_alignment=ft.CrossAxisAlignment.CENTER,
+            ),
+            padding=ft.Padding.symmetric(horizontal=10, vertical=5),
+            border_radius=16,
+            tooltip="Daily review",
+        )
+        self._sync_set_chip_theme()
         self.exclude_button = ft.IconButton(
             icon=ft.Icons.REMOVE_CIRCLE_OUTLINE,
             tooltip="Remove card from daily reviews",
@@ -161,10 +175,16 @@ class ReviewSessionControl(RoutableScreenMixin, ft.Column):
         self.top_bar = ft.Row(
             [
                 self.back_button,
-                ft.Container(content=self.set_chip, expand=True, alignment=ft.Alignment.CENTER),
+                ft.Container(
+                    content=self.set_chip,
+                    expand=True,
+                    alignment=ft.Alignment.CENTER,
+                    padding=ft.Padding.symmetric(horizontal=4),
+                ),
                 self.exclude_button,
                 self.undo_button,
             ],
+            spacing=0,
             width=width,
             vertical_alignment=ft.CrossAxisAlignment.CENTER,
         )
@@ -201,13 +221,14 @@ class ReviewSessionControl(RoutableScreenMixin, ft.Column):
             on_click=self.on_show_answer_click,
             tooltip="Space or Ctrl+Enter",
             width=width,
+            style=ft.ButtonStyle(padding=ft.Padding.symmetric(horizontal=12, vertical=10)),
         )
 
         self.rating_buttons: dict[ReviewRating, ft.Button] = {}
         self.rating_row = ft.Row(
             controls=[],
             alignment=ft.MainAxisAlignment.SPACE_BETWEEN,
-            spacing=8,
+            spacing=6,
             width=width,
             visible=False,
         )
@@ -321,15 +342,50 @@ class ReviewSessionControl(RoutableScreenMixin, ft.Column):
             return rd.choice(parts) if parts else chosen
         return chosen
 
+    def _sync_set_chip_theme(self) -> None:
+        dark = AppTheme.is_dark_mode()
+        accent = ft.Colors.TEAL_300 if dark else ft.Colors.TEAL_700
+        self._set_chip_icon.color = accent
+        self.set_chip_text.color = ft.Colors.WHITE if dark else ft.Colors.BLUE_GREY_900
+        self.set_chip.bgcolor = ft.Colors.with_opacity(0.14 if dark else 0.08, accent)
+        self.set_chip.border = ft.Border.all(
+            1,
+            ft.Colors.with_opacity(0.45 if dark else 0.35, accent),
+        )
+
+    @staticmethod
+    def _form_badge(label: str) -> ft.Container:
+        dark = AppTheme.is_dark_mode()
+        border_color = ft.Colors.BLUE_GREY_600 if dark else ft.Colors.BLUE_GREY_300
+        bg_color = (
+            ft.Colors.with_opacity(0.22, ft.Colors.BLUE_GREY_700)
+            if dark
+            else ft.Colors.with_opacity(0.08, ft.Colors.BLUE_GREY_500)
+        )
+        text_color = ft.Colors.WHITE if dark else ft.Colors.BLUE_GREY_900
+        return ft.Container(
+            content=ft.Text(label, size=12, weight=ft.FontWeight.W_500, color=text_color),
+            padding=ft.Padding.symmetric(horizontal=10, vertical=5),
+            border_radius=14,
+            bgcolor=bg_color,
+            border=ft.Border.all(1, border_color),
+        )
+
+    @staticmethod
+    def _summary_button_style() -> ft.ButtonStyle:
+        return ft.ButtonStyle(padding=ft.Padding.symmetric(horizontal=12, vertical=10))
+
     def _render_progress(self) -> None:
         total = max(self.initial_count, 1)
         done = len(self.completed_card_ids)
         if self.initial_count == 0:
-            self.progress_label.value = "0 / 0"
+            self.progress_label.value = "0\u00A0/\u00A00"
             self.progress_bar.value = 1.0
         else:
             remaining = len(self.queue) + (1 if self._current_item is not None else 0)
-            self.progress_label.value = f"{done} / {self.initial_count} completed · {remaining} left"
+            self.progress_label.value = (
+                f"{done}\u00A0/\u00A0{self.initial_count} completed · {remaining}\u00A0left"
+            )
             self.progress_bar.value = min(done / total, 1.0)
 
     def _render_current_card(self) -> None:
@@ -339,6 +395,8 @@ class ReviewSessionControl(RoutableScreenMixin, ft.Column):
             return
 
         self.set_chip_text.value = item.set_title
+        self.set_chip.tooltip = item.set_title
+        self._sync_set_chip_theme()
         self.card_container.visible = True
         self.summary_container.visible = False
         self.show_answer_button.visible = not self.revealed
@@ -410,10 +468,11 @@ class ReviewSessionControl(RoutableScreenMixin, ft.Column):
                 controls.append(self._example_text_control(valid_example, filled=False, width=inner_width))
         else:
             controls.append(ft.Divider(height=16))
+            word_size = 22 if (self._form_width < 340 or len(item.word) > 18) else 26
             word_row_controls: list[ft.Control] = [
                 ft.Text(
                     item.word,
-                    size=26,
+                    size=word_size,
                     weight=ft.FontWeight.BOLD,
                     color=ft.Colors.TEAL_300 if AppTheme.is_dark_mode() else ft.Colors.TEAL_700,
                     text_align=ft.TextAlign.CENTER,
@@ -422,13 +481,19 @@ class ReviewSessionControl(RoutableScreenMixin, ft.Column):
                     icon=ft.Icons.VOLUME_UP,
                     tooltip="Pronounce word (Ctrl+S)",
                     on_click=self._make_speak_handler(item.word, settings.language),
+                    visual_density=ft.VisualDensity.COMPACT,
                 ),
             ]
             controls.append(
                 ft.Row(
                     word_row_controls,
+                    wrap=True,
                     alignment=ft.MainAxisAlignment.CENTER,
+                    run_alignment=ft.MainAxisAlignment.CENTER,
                     vertical_alignment=ft.CrossAxisAlignment.CENTER,
+                    spacing=4,
+                    run_spacing=2,
+                    width=inner_width,
                 )
             )
             if valid_example and settings.example_mode != "off":
@@ -460,10 +525,7 @@ class ReviewSessionControl(RoutableScreenMixin, ft.Column):
             controls.append(ft.Text("Recall forms:", size=13, color=_LABEL_COLOR))
             controls.append(
                 ft.Row(
-                    [
-                        ft.Chip(label=ft.Text(label, size=12), show_checkmark=False)
-                        for _, label, _ in present_forms
-                    ],
+                    [self._form_badge(label) for _, label, _ in present_forms],
                     wrap=True,
                     alignment=ft.MainAxisAlignment.CENTER,
                     spacing=6,
@@ -475,10 +537,17 @@ class ReviewSessionControl(RoutableScreenMixin, ft.Column):
             controls.append(ft.Divider(height=16))
             form_rows: list[ft.Control] = []
             for _, label, value in present_forms:
-                row_items: list[ft.Control] = [
-                    ft.Text(f"{label}:", size=13, color=_LABEL_COLOR, width=105),
-                    ft.Text(value, size=15, weight=ft.FontWeight.W_600, expand=True),
-                ]
+                display_value = value.replace(" / ", "\u00A0/ ")
+                text_col = ft.Column(
+                    [
+                        ft.Text(label, size=11, color=_LABEL_COLOR),
+                        ft.Text(display_value, size=15, weight=ft.FontWeight.W_600),
+                    ],
+                    spacing=1,
+                    tight=True,
+                    expand=True,
+                )
+                row_items: list[ft.Control] = [text_col]
                 if settings.speakers_word_formations:
                     row_items.append(
                         ft.IconButton(
@@ -486,11 +555,14 @@ class ReviewSessionControl(RoutableScreenMixin, ft.Column):
                             icon_size=18,
                             tooltip=f"Pronounce {label.lower()}",
                             on_click=self._make_speak_handler(value, settings.language),
+                            visual_density=ft.VisualDensity.COMPACT,
+                            padding=4,
                         )
                     )
                 form_rows.append(
                     ft.Row(
                         row_items,
+                        spacing=6,
                         vertical_alignment=ft.CrossAxisAlignment.CENTER,
                         width=inner_width,
                     )
@@ -537,8 +609,21 @@ class ReviewSessionControl(RoutableScreenMixin, ft.Column):
             btn = ft.Button(
                 content=ft.Column(
                     [
-                        ft.Text(label, size=13, weight=ft.FontWeight.BOLD, color=ft.Colors.WHITE),
-                        ft.Text(previews[rating], size=11, color=ft.Colors.WHITE_70),
+                        ft.Text(
+                            label,
+                            size=13,
+                            weight=ft.FontWeight.BOLD,
+                            color=ft.Colors.WHITE,
+                            max_lines=1,
+                            no_wrap=True,
+                        ),
+                        ft.Text(
+                            previews[rating],
+                            size=11,
+                            color=ft.Colors.WHITE_70,
+                            max_lines=1,
+                            no_wrap=True,
+                        ),
                     ],
                     spacing=0,
                     tight=True,
@@ -548,7 +633,7 @@ class ReviewSessionControl(RoutableScreenMixin, ft.Column):
                 tooltip=f"{label} ({shortcut})",
                 expand=True,
                 on_click=self._make_grade_handler(rating),
-                style=ft.ButtonStyle(padding=ft.Padding.symmetric(horizontal=6, vertical=10)),
+                style=ft.ButtonStyle(padding=ft.Padding.symmetric(horizontal=4, vertical=10)),
             )
             self.rating_buttons[rating] = btn
             buttons.append(btn)
@@ -556,6 +641,8 @@ class ReviewSessionControl(RoutableScreenMixin, ft.Column):
 
     def _render_summary(self) -> None:
         self.set_chip_text.value = "Daily review"
+        self.set_chip.tooltip = "Daily review"
+        self._sync_set_chip_theme()
         self.card_container.visible = False
         self.show_answer_button.visible = False
         self.rating_row.visible = False
@@ -582,10 +669,10 @@ class ReviewSessionControl(RoutableScreenMixin, ft.Column):
 
         if self.initial_count > 0:
             stats_line = (
-                f"Again: {self.rating_counts[ReviewRating.AGAIN]}  ·  "
-                f"Hard: {self.rating_counts[ReviewRating.HARD]}  ·  "
-                f"Good: {self.rating_counts[ReviewRating.GOOD]}  ·  "
-                f"Easy: {self.rating_counts[ReviewRating.EASY]}"
+                f"Again:\u00A0{self.rating_counts[ReviewRating.AGAIN]} · "
+                f"Hard:\u00A0{self.rating_counts[ReviewRating.HARD]} · "
+                f"Good:\u00A0{self.rating_counts[ReviewRating.GOOD]} · "
+                f"Easy:\u00A0{self.rating_counts[ReviewRating.EASY]}"
             )
             controls.append(
                 ft.Text(
@@ -658,14 +745,15 @@ class ReviewSessionControl(RoutableScreenMixin, ft.Column):
         self.review_more_button = None
         self.extra_new_warning_text = None
 
+        btn_style = self._summary_button_style()
         action_buttons: list[ft.Control] = []
         if summary.today_queue_count > 0:
-            noun = "card" if summary.today_queue_count == 1 else "cards"
             self.continue_daily_button = ft.Button(
-                content=f"Continue daily review ({summary.today_queue_count} {noun} left)",
+                content=f"Continue daily review ({summary.today_queue_count}\u00A0left)",
                 icon=ft.Icons.PLAY_ARROW,
                 on_click=self.on_continue_daily_click,
                 width=self._form_width,
+                style=btn_style,
             )
             action_buttons.append(self.continue_daily_button)
         else:
@@ -675,14 +763,17 @@ class ReviewSessionControl(RoutableScreenMixin, ft.Column):
                     extra_due_batch_size(summary.daily_review_limit),
                 )
                 noun = "card" if due_batch == 1 else "cards"
+                due_label = (
+                    f"Review {due_batch} more due ({summary.extra_due_available}\u00A0left)"
+                    if summary.extra_due_available > due_batch
+                    else f"Review {due_batch} more due {noun}"
+                )
                 self.review_more_due_button = ft.Button(
-                    content=(
-                        f"Review {due_batch} more due {noun} "
-                        f"({summary.extra_due_available} waiting)"
-                    ),
+                    content=due_label,
                     icon=ft.Icons.PLAY_ARROW,
                     on_click=self.on_review_more_due_click,
                     width=self._form_width,
+                    style=btn_style,
                 )
                 self.review_more_button = self.review_more_due_button
                 action_buttons.append(self.review_more_due_button)
@@ -698,14 +789,17 @@ class ReviewSessionControl(RoutableScreenMixin, ft.Column):
                     if self.review_more_due_button is not None
                     else ft.Button
                 )
+                new_label = (
+                    f"Add {new_batch} more new {noun} ({summary.extra_new_available})"
+                    if summary.extra_new_available > new_batch
+                    else f"Add {new_batch} more new {noun}"
+                )
                 self.review_more_new_button = button_cls(
-                    content=(
-                        f"Add {new_batch} more new {noun} "
-                        f"({summary.extra_new_available} available)"
-                    ),
+                    content=new_label,
                     icon=ft.Icons.ADD_CIRCLE_OUTLINE,
                     on_click=self.on_review_more_new_click,
                     width=self._form_width,
+                    style=btn_style,
                 )
                 if self.review_more_button is None:
                     self.review_more_button = self.review_more_new_button
@@ -725,6 +819,7 @@ class ReviewSessionControl(RoutableScreenMixin, ft.Column):
             content="Done",
             on_click=self.on_back_click,
             width=self._form_width,
+            style=btn_style,
         )
         action_buttons.append(self.done_button)
         controls.extend(action_buttons)
@@ -895,6 +990,7 @@ class ReviewSessionControl(RoutableScreenMixin, ft.Column):
 
     def apply_layout(self, metrics: LayoutMetrics | None = None) -> None:
         metrics = self.resolve_layout_metrics(metrics)
+        width_changed = abs(metrics.form_width - self._form_width) >= 0.5
         self._form_width = metrics.form_width
         inner_width = max(0, metrics.form_width - 32)
         self.top_bar.width = metrics.form_width
@@ -909,6 +1005,11 @@ class ReviewSessionControl(RoutableScreenMixin, ft.Column):
         self.show_answer_button.width = metrics.form_width
         self.rating_row.width = metrics.form_width
         self.summary_container.width = metrics.form_width
+        if width_changed and self._current_item is not None:
+            if self._current_item.set_kind == "definitions":
+                self._build_definition_card(self._current_item)
+            else:
+                self._build_word_formation_card(self._current_item)
         for ctrl in (
             self.tomorrow_forecast_text,
             self.no_new_cards_hint_text,

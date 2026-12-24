@@ -119,8 +119,8 @@ class ReviewSetsControl(RoutableScreenMixin, ft.Column):
         )
         self.set_switches[item.file_name] = switch
         stats_line = (
-            f"{item.due_count} due · {item.enrolled_count} in reviews · "
-            f"{item.new_known_count} new Known"
+            f"{item.due_count}\u00A0due · {item.enrolled_count}\u00A0active · "
+            f"{item.new_known_count}\u00A0new"
         )
         return ft.Card(
             content=ft.ListTile(
@@ -129,6 +129,8 @@ class ReviewSetsControl(RoutableScreenMixin, ft.Column):
                 subtitle=ft.Text(stats_line, size=12),
                 trailing=switch,
                 on_click=self._make_row_click_handler(item.file_name, switch),
+                content_padding=ft.Padding.symmetric(horizontal=12, vertical=4),
+                horizontal_spacing=10,
             ),
             margin=0,
         )

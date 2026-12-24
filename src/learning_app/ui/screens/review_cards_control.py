@@ -72,7 +72,7 @@ class ReviewCardsControl(RoutableScreenMixin, ft.Column):
         )
 
         self.search_field = ft.TextField(
-            hint_text="Search flashcards or set title...",
+            hint_text="Search flashcards or sets...",
             prefix_icon=ft.Icons.SEARCH,
             dense=True,
             on_change=self.on_search_change,
@@ -89,11 +89,15 @@ class ReviewCardsControl(RoutableScreenMixin, ft.Column):
                 label=ft.Text(label, size=12),
                 selected=(key == self.active_filter),
                 on_select=self._make_filter_handler(key),
+                padding=ft.Padding.symmetric(horizontal=4, vertical=0),
+                label_padding=ft.Padding.symmetric(horizontal=2, vertical=0),
+                visual_density=ft.VisualDensity.COMPACT,
             )
         self.filter_row = ft.Row(
             controls=list(self.filter_chips.values()),
             wrap=True,
-            spacing=8,
+            spacing=6,
+            run_spacing=6,
             width=width,
         )
 
@@ -230,7 +234,7 @@ class ReviewCardsControl(RoutableScreenMixin, ft.Column):
         elif not card.is_enrolled:
             status_parts.append("New (from Known)")
         else:
-            status_parts.append(f"Due {card.due_date} · {card.interval_days}d")
+            status_parts.append(f"Due\u00A0{card.due_date} · {card.interval_days}d")
 
         subtitle_lines = []
         if card.secondary_text:
@@ -256,6 +260,7 @@ class ReviewCardsControl(RoutableScreenMixin, ft.Column):
                 title=ft.Text(card.primary_text or "(empty)", weight=ft.FontWeight.W_600),
                 subtitle=ft.Text("\n".join(subtitle_lines), size=12),
                 trailing=action_button,
+                content_padding=ft.Padding.only(left=12, right=4, top=2, bottom=2),
                 dense=True,
             ),
             margin=0,

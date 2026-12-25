@@ -85,6 +85,17 @@ underlined. The diff comes from `answer_diff.diff_answer` against the closest
 slash alternative. Text too different from the answer is shown without marks.
 `reset`, `disable`, and a correct answer hide it, so Next starts clean.
 
+When every non-exact field on a card is a close typo (evaluated by
+`answer_diff.is_close_typo` using length-scaled Damerau-Levenshtein distance,
+plus `example_sentence.closest_gap_typo` when definition blank gaps are shown),
+those fields highlight in orange instead of red and a secondary **Count as
+correct** button appears below **Next**. Grading, session progress, and retry
+scheduling wait for the user's choice: **Next** (or **Ctrl+Enter**) counts the
+card as wrong, while **Count as correct** counts the whole card as correct and
+advances to the next card. On word-formation cards, if any field is clearly
+wrong (or blank), the whole card is graded wrong immediately without offering
+**Count as correct**.
+
 `WordDefinitionField` adds a speaker button to the right of Check. It stays
 disabled until Check reveals the word, then `AppSession.speak` plays the
 **word** column (not the definition) in the set's effective language. An

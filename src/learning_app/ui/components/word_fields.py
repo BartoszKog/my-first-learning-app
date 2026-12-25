@@ -35,6 +35,7 @@ class WordFields(BaseWordField):
         self.dict_word_fields: Dict[str, WordField] = {}
         self._saved_retry_state: dict[object, tuple[str, set[str]]] = {}
         self._check_newly_correct = 0
+        self._check_newly_close = 0
         self._check_answerable = 0
 
         self.Word = ft.Text("Word", theme_style=ft.TextThemeStyle.TITLE_LARGE)
@@ -61,6 +62,7 @@ class WordFields(BaseWordField):
         self.active_controls = [
             self.pb,
             ft.Row([self.Word, self.checkButton], alignment=ft.MainAxisAlignment.CENTER),
+            self.accept_button,
         ]
         for word_field in self.dict_word_fields.values():
             self.active_controls.extend([word_field, word_field.feedback])
@@ -78,44 +80,67 @@ class WordFields(BaseWordField):
             word_field.width = field_width
             word_field.feedback.width = field_width
         self.pb.width = field_width
-        self._apply_session_chrome_widths(field_width, metrics.form_width)
+        self._apply_session_chrome_widths(field_width, metrics.form_width, metrics=metrics)
         if self.menu_control in self.controls:
             self.menu_control.apply_layout(metrics)
         elif control_is_on_page(self):
             self.update()
 
     def compare_all_words(self):
-        all_correct = True
         newly_correct = 0
+        newly_close = 0
         answerable = 0
+        evaluated: list[tuple[WordField, object, str]] = []
         row_without_nan = self.words.get_current_row()
         for column_name in row_without_nan.index:
             word_field = self.dict_word_fields[column_name]
             answerable += 1
             if word_field.is_indicated_correct():
                 continue
-            word_class = self.words.get_current_row()[column_name]
+            word_class = row_without_nan[column_name]
             if word_field.contain_word(word_class):
+                evaluated.append((word_field, word_class, "correct"))
+            elif word_field.is_close_word(word_class):
+                evaluated.append((word_field, word_class, "close"))
+            else:
+                evaluated.append((word_field, word_class, "wrong"))
+
+        has_wrong = any(kind == "wrong" for _, _, kind in evaluated)
+        has_close = any(kind == "close" for _, _, kind in evaluated)
+
+        for word_field, word_class, kind in evaluated:
+            if kind == "correct":
                 word_field.indicate_good_answer(word_class)
                 newly_correct += 1
+            elif kind == "close" and not has_wrong:
+                word_field.indicate_close_answer(word_class)
+                newly_close += 1
             else:
                 word_field.indicate_bad_answer(word_class)
-                all_correct = False
+
         self._check_newly_correct = newly_correct
+        self._check_newly_close = newly_close
         self._check_answerable = answerable
-        return all_correct
+        if has_wrong:
+            return "wrong"
+        if has_close:
+            return "close"
+        return "correct"
 
     def session_progress_delta(self, all_correct: bool) -> Fraction:
         """Credit each newly correct field as ``1 / answerable`` while retry is on.
 
         Locked fields from an earlier attempt stay in the denominator and out
         of the numerator, so the attempts on one card still add up to ``1``.
+        When a close-typo card is accepted via ``Count as correct``, its close
+        fields are credited along with newly exact fields.
         """
         if not effective_set_settings(self.file_name).retry_until_correct:
             return Fraction(1)
         if self._check_answerable <= 0:
             return Fraction(1 if all_correct else 0)
-        return Fraction(self._check_newly_correct, self._check_answerable)
+        credited = self._check_newly_correct + (self._check_newly_close if all_correct else 0)
+        return Fraction(credited, self._check_answerable)
 
     def on_session_start(self):
         self._saved_retry_state = {}

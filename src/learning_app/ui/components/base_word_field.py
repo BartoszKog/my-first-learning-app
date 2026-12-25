@@ -9,7 +9,9 @@ from learning_app.data.set_settings import effective_set_settings
 from learning_app.ui.app_theme import AppTheme
 from learning_app.ui.keyboard_shortcuts import (
     pop_ctrl_enter_action,
+    pop_ctrl_shift_enter_action,
     push_ctrl_enter_action,
+    push_ctrl_shift_enter_action,
 )
 from learning_app.ui.layout_metrics import is_mobile_platform
 from learning_app.ui.page_functions import create_alert_dialog
@@ -116,6 +118,7 @@ class BaseWordField(ft.Column):
             icon=ft.Icons.CHECK,
             on_click=self.on_accept_close_click,
             visible=False,
+            tooltip=None if is_mobile_platform(page) else "Ctrl+Shift+Enter",
             style=self._accept_button_style(),
         )
         self._session_body = ft.Column(
@@ -127,12 +130,15 @@ class BaseWordField(ft.Column):
         self._enter_hint_label = _shortcut_label("Check")
         self._speak_hint = _key_hint("Ctrl+S", _shortcut_label("Speak"))
         self._speak_hint.visible = False
+        self._accept_hint = _key_hint("Ctrl+Shift+Enter", _shortcut_label(ACCEPT_CLOSE_LABEL))
+        self._accept_hint.visible = False
         self._shortcut_footer = ft.Container(
             content=ft.Row(
                 controls=[
                     _key_hint("Ctrl+Enter", self._enter_hint_label),
                     _key_hint("Ctrl+B", _shortcut_label("Back")),
                     self._speak_hint,
+                    self._accept_hint,
                 ],
                 alignment=ft.MainAxisAlignment.CENTER,
                 vertical_alignment=ft.CrossAxisAlignment.CENTER,
@@ -195,16 +201,18 @@ class BaseWordField(ft.Column):
         self._session_active = False
         self._pending_close_decision = False
         self.accept_button.visible = False
+        self._accept_hint.visible = False
 
     def _shortcuts_enabled(self) -> bool:
         """Keyboard shortcuts and the shortcut bar are for non-mobile devices."""
         return not is_mobile_platform(self._get_page())
 
     def _sync_shortcut_tooltips(self):
+        shortcuts_on = self._shortcuts_enabled()
         button = getattr(self, "checkButton", None)
-        if button is None:
-            return
-        button.tooltip = "Ctrl+Enter" if self._shortcuts_enabled() else None
+        if button is not None:
+            button.tooltip = "Ctrl+Enter" if shortcuts_on else None
+        self.accept_button.tooltip = "Ctrl+Shift+Enter" if shortcuts_on else None
 
     def _speak_shortcut_visible(self) -> bool:
         """Ctrl+S is a definitions-only shortcut, and only after Check."""
@@ -263,12 +271,14 @@ class BaseWordField(ft.Column):
             and awaiting_check
             and self.words.is_one_correct_from_known()
         )
-        self.accept_button.style = self._accept_button_style()
-        self.accept_button.visible = (
+        accept_visible = (
             self._session_active
             and self._pending_close_decision
             and not awaiting_check
         )
+        self.accept_button.style = self._accept_button_style()
+        self.accept_button.visible = accept_visible
+        self._accept_hint.visible = accept_visible and self._shortcuts_enabled()
         label = self._get_check_button_text()
         if label not in _SESSION_PRIMARY_LABELS:
             label = "Check"
@@ -278,13 +288,17 @@ class BaseWordField(ft.Column):
     def _register_ctrl_enter(self):
         if not self._shortcuts_enabled() or self._ctrl_enter_registered:
             return
-        push_ctrl_enter_action(self._get_page(), self._on_ctrl_enter)
+        page = self._get_page()
+        push_ctrl_enter_action(page, self._on_ctrl_enter)
+        push_ctrl_shift_enter_action(page, self._on_ctrl_shift_enter)
         self._ctrl_enter_registered = True
 
     def _unregister_ctrl_enter(self):
         if not self._ctrl_enter_registered:
             return
-        pop_ctrl_enter_action(self._get_page(), self._on_ctrl_enter)
+        page = self._get_page()
+        pop_ctrl_enter_action(page, self._on_ctrl_enter)
+        pop_ctrl_shift_enter_action(page, self._on_ctrl_shift_enter)
         self._ctrl_enter_registered = False
 
     def _on_ctrl_enter(self, e):
@@ -295,6 +309,17 @@ class BaseWordField(ft.Column):
         if self._get_check_button_text() not in _SESSION_PRIMARY_LABELS:
             return
         self.on_check_click(e)
+        if self._session_active:
+            self.focus_first_empty_input()
+
+    def _on_ctrl_shift_enter(self, e):
+        if not self._session_active or not self._pending_close_decision:
+            return
+        if getattr(self.accept_button, "disabled", False):
+            return
+        if self._get_check_button_text() != "Next":
+            return
+        self.on_accept_close_click(e)
         if self._session_active:
             self.focus_first_empty_input()
 

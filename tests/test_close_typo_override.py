@@ -474,3 +474,92 @@ def test_words_close_typo_with_retry_off_advances_full_progress(
     stats = _stats_row(file_name)
     assert int(stats[CHECKS_COLUMN]) == 1
     assert int(stats[StatsColumns.CORRECT_ANSWERS.value]) == 0
+
+
+def test_ctrl_shift_enter_accepts_close_typo_and_toggles_footer_hint(
+    isolated_csv_dir, restore_flags, silent_flet_updates
+):
+    from learning_app.ui.components.word_definition_field import WordDefinitionField
+    from learning_app.ui.keyboard_shortcuts import reset_ctrl_enter_actions_for_tests
+
+    generate_empty_files_data()
+    file_name = "shortcut_close_definitions.csv"
+    save_set(
+        pd.DataFrame(
+            {
+                WordDefinitions.DEFINITION.value: ["to get something", "to keep safe"],
+                WordDefinitions.WORD.value: ["receive", "protect"],
+                StatsColumns.CORRECT_ANSWERS.value: [0, 0],
+                StatsColumns.GOOD_ANSWERS_IN_A_ROW.value: [False, False],
+                StatsColumns.GOOD_ANSWER.value: [False, False],
+                StatsColumns.WORD_TO_LEARN.value: [False, False],
+            }
+        ),
+        file_name,
+    )
+    LearnPreferences.retry_until_correct = True
+    TtsPreferences.auto_speak_definitions = False
+    focused = []
+    page = SimpleNamespace(
+        platform=ft.PagePlatform.WINDOWS,
+        on_keyboard_event=None,
+        run_task=lambda fn, *args: focused.append(fn),
+    )
+    screen = WordDefinitionField(file_name, page=page, session=True)
+    screen.did_mount()
+
+    try:
+        assert screen.accept_button.tooltip == "Ctrl+Shift+Enter"
+        assert screen._accept_hint.visible is False
+        # No-op before Check.
+        page.on_keyboard_event(
+            SimpleNamespace(key="Enter", ctrl=True, meta=False, shift=True, alt=False, page=page)
+        )
+        assert screen._get_check_button_text() == "Check"
+
+        first_idx = screen.words.current_word_index
+        expected = screen.words.get_current_row()[WordDefinitions.WORD.value]
+        typo = "recieve" if expected == "receive" else "protct"
+        screen.word.value = typo
+        screen.on_check_click(SimpleNamespace())
+
+        assert screen.accept_button.visible is True
+        assert screen._accept_hint.visible is True
+
+        page.on_keyboard_event(
+            SimpleNamespace(key="Enter", ctrl=True, meta=False, shift=True, alt=False, page=page)
+        )
+
+        assert screen._get_check_button_text() == "Check"
+        assert screen.accept_button.visible is False
+        assert screen._accept_hint.visible is False
+        assert screen.pb.current_qty == 1
+        assert int(_stats_row(file_name, row_index=first_idx)[StatsColumns.CORRECT_ANSWERS.value]) == 1
+        assert focused and focused[-1] == screen.word.focus
+    finally:
+        screen.will_unmount()
+        reset_ctrl_enter_actions_for_tests()
+
+
+def test_mobile_hides_accept_shortcut_hint_and_tooltip(
+    isolated_csv_dir, restore_flags, silent_flet_updates
+):
+    from learning_app.ui.components.word_definition_field import WordDefinitionField
+
+    file_name = _save_definition_set("mobile_close_definitions.csv", word="receive")
+    LearnPreferences.retry_until_correct = True
+    TtsPreferences.auto_speak_definitions = False
+    page = SimpleNamespace(
+        platform=ft.PagePlatform.ANDROID,
+        on_keyboard_event=None,
+        run_task=lambda *args: None,
+    )
+    screen = WordDefinitionField(file_name, page=page, session=True)
+    screen.start()
+    screen.word.value = "recieve"
+    screen.on_check_click(SimpleNamespace())
+
+    assert screen.accept_button.visible is True
+    assert screen.accept_button.tooltip is None
+    assert screen._accept_hint.visible is False
+

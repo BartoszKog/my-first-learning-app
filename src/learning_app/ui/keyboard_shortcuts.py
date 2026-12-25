@@ -7,6 +7,8 @@ handler for the app lifetime:
   pushed one (e.g. edit-set unsaved-changes confirm); otherwise navigational
   back via ``go_back`` (same as system back / in-app Back — closes in-place
   search first when open).
+- **Ctrl+Shift+Enter** (or Meta+Shift+Enter): topmost registered close-typo
+  override action (**Count as correct**) while a learn session is mounted.
 - **Ctrl+Enter** (or Meta+Enter): topmost learn-screen primary action, when
   a screen has pushed one while mounted.
 - **Ctrl+S** (or Meta+S): topmost registered action — Save on the edit-set
@@ -15,7 +17,7 @@ handler for the app lifetime:
 
 from __future__ import annotations
 
-from typing import Callable
+from collections.abc import Callable
 
 import flet as ft
 
@@ -27,23 +29,38 @@ _S_KEYS = frozenset({"S", "s"})
 
 _ctrl_b_actions: list[ShortcutAction] = []
 _ctrl_enter_actions: list[ShortcutAction] = []
+_ctrl_shift_enter_actions: list[ShortcutAction] = []
 _ctrl_s_actions: list[ShortcutAction] = []
 _bound_page: ft.Page | None = None
 
 
-def _is_ctrl_or_meta_shortcut(e: ft.KeyboardEvent, keys: frozenset[str]) -> bool:
+def _is_ctrl_or_meta_shortcut(
+    e: ft.KeyboardEvent,
+    keys: frozenset[str],
+    *,
+    require_shift: bool | None = None,
+) -> bool:
     """Match Ctrl/Meta + key, ignoring AltGr (Ctrl+Alt on Windows)."""
     key = (e.key or "").strip()
     if key not in keys:
         return False
     if e.alt:
         return False
+    if require_shift is True and not e.shift:
+        return False
+    if require_shift is False and e.shift:
+        return False
     return bool(e.ctrl or e.meta)
 
 
 def is_ctrl_enter(e: ft.KeyboardEvent) -> bool:
-    """Return True when the event is Control (or Meta) + Enter."""
-    return _is_ctrl_or_meta_shortcut(e, _ENTER_KEYS)
+    """Return True when the event is Control (or Meta) + Enter without Shift."""
+    return _is_ctrl_or_meta_shortcut(e, _ENTER_KEYS, require_shift=False)
+
+
+def is_ctrl_shift_enter(e: ft.KeyboardEvent) -> bool:
+    """Return True when the event is Control (or Meta) + Shift + Enter."""
+    return _is_ctrl_or_meta_shortcut(e, _ENTER_KEYS, require_shift=True)
 
 
 def is_ctrl_b(e: ft.KeyboardEvent) -> bool:
@@ -66,6 +83,10 @@ def _dispatch(e: ft.KeyboardEvent) -> None:
             from learning_app.ui.navigation import go_back
 
             go_back(page)
+        return
+    if is_ctrl_shift_enter(e):
+        if _ctrl_shift_enter_actions:
+            _ctrl_shift_enter_actions[-1](e)
         return
     if is_ctrl_enter(e) and _ctrl_enter_actions:
         _ctrl_enter_actions[-1](e)
@@ -121,6 +142,22 @@ def pop_ctrl_enter_action(page: ft.Page | None, action: ShortcutAction) -> None:
         _ensure_handler(page)
 
 
+def push_ctrl_shift_enter_action(page: ft.Page | None, action: ShortcutAction) -> None:
+    """Register ``action`` as the active Ctrl+Shift+Enter handler for ``page``."""
+    if page is None:
+        return
+    _ensure_handler(page)
+    _ctrl_shift_enter_actions.append(action)
+
+
+def pop_ctrl_shift_enter_action(page: ft.Page | None, action: ShortcutAction) -> None:
+    """Remove a previously pushed Ctrl+Shift+Enter ``action``."""
+    if action in _ctrl_shift_enter_actions:
+        _ctrl_shift_enter_actions.remove(action)
+    if page is not None:
+        _ensure_handler(page)
+
+
 def push_ctrl_s_action(page: ft.Page | None, action: ShortcutAction) -> None:
     """Register ``action`` as the active Ctrl+S handler (save or speak)."""
     if page is None:
@@ -144,5 +181,6 @@ def reset_ctrl_enter_actions_for_tests() -> None:
         _bound_page.on_keyboard_event = None
     _ctrl_b_actions.clear()
     _ctrl_enter_actions.clear()
+    _ctrl_shift_enter_actions.clear()
     _ctrl_s_actions.clear()
     _bound_page = None

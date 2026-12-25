@@ -777,11 +777,20 @@ def test_daily_review_tile_and_hub_show_capped_queue_and_waiting_counts():
     assert tile_mixed.count_badge_text.value == "17 cards"
     assert "12 due · 5 new · 5 more waiting" in tile_mixed.subtitle_text.value
 
-    # Narrow mobile width omits the multi-line breakdown; wide width restores it on one line
-    tile_mixed.apply_width(340)
+    # Narrow mobile width omits the multi-line breakdown and shows fitting pills beside count;
+    # medium width where title + count fit on row 1 avoids wrapping an orphan pill;
+    # wide width restores the single-line subtitle breakdown and hides extra pills
+    tile_mixed.apply_width(320)
     assert tile_mixed.subtitle_text.value == "Tap to start flashcards"
+    assert tile_mixed.new_badge.visible is True
+    assert tile_mixed.new_badge_text.value == "5 new"
+    tile_mixed.apply_width(345)
+    assert tile_mixed.subtitle_text.value == "Tap to start flashcards"
+    assert tile_mixed.new_badge.visible is False
     tile_mixed.apply_width(720)
     assert "12 due · 5 new · 5 more waiting" in tile_mixed.subtitle_text.value
+    assert tile_mixed.new_badge.visible is False
+    assert tile_mixed.extra_badge.visible is False
 
     hub.refresh_content()
     assert hub.summary_title.value == "17 cards ready today"

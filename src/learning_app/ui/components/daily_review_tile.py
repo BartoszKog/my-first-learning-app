@@ -17,8 +17,12 @@ from learning_app.ui.route_paths import REVIEW_ROUTE, REVIEW_SESSION_ROUTE
 class DailyReviewTile(ft.Card):
     """Entry card shown above set tiles on Home for daily SRS flashcards."""
 
-    _LIST_TILE_CHROME_PX = 170.0
+    _LIST_TILE_CHROME_PX = 156.0
     _SUBTITLE_CHAR_PX = 7.0
+    _BADGE_CHAR_PX = 6.3
+    _BADGE_CHROME_PX = 16.0
+    _BADGE_GAP_PX = 6.0
+    _TITLE_WIDTH_PX = 102.0
 
     def __init__(
         self,
@@ -34,6 +38,8 @@ class DailyReviewTile(ft.Card):
         has_due = self.summary.today_queue_count > 0
         dark = AppTheme.is_dark_mode()
         accent = ft.Colors.TEAL_300 if dark else ft.Colors.TEAL_700
+        new_accent = ft.Colors.BLUE_300 if dark else ft.Colors.BLUE_700
+        muted_accent = ft.Colors.BLUE_GREY_300 if dark else ft.Colors.BLUE_GREY_600
         leading_icon = ft.Icon(
             ft.Icons.STYLE if has_due else ft.Icons.CHECK_CIRCLE_OUTLINE,
             color=ft.Colors.TEAL if has_due else ft.Colors.BLUE_GREY_400,
@@ -44,32 +50,38 @@ class DailyReviewTile(ft.Card):
             on_click=self.on_manage_click,
         )
         self.title_text = ft.Text(self._title_label(), size=16, weight=ft.FontWeight.BOLD)
-        self.count_badge_text = ft.Text(
+        self.count_badge_text, self.count_badge = self._make_pill_badge(
             self._count_badge_label(),
-            size=12,
-            weight=ft.FontWeight.W_600,
             color=accent,
-            no_wrap=True,
-        )
-        self.count_badge = ft.Container(
-            content=self.count_badge_text,
-            padding=ft.Padding.symmetric(horizontal=8, vertical=2),
-            border_radius=12,
-            bgcolor=ft.Colors.with_opacity(0.14 if dark else 0.10, accent),
-            border=ft.Border.all(1, ft.Colors.with_opacity(0.45 if dark else 0.35, accent)),
+            dark=dark,
             visible=has_due,
+        )
+        self.new_badge_text, self.new_badge = self._make_pill_badge(
+            f"{self.summary.today_new_count} new" if self.summary.today_new_count > 0 else "",
+            color=new_accent,
+            dark=dark,
+            visible=False,
+        )
+        self.extra_badge_text, self.extra_badge = self._make_pill_badge(
+            f"+{self.summary.extra_available_count} more"
+            if self.summary.extra_available_count > 0
+            else "",
+            color=muted_accent,
+            dark=dark,
+            visible=False,
         )
         self.title_row = ft.Container(
             content=ft.Row(
-                [self.title_text, self.count_badge],
+                [self.title_text, self.count_badge, self.new_badge, self.extra_badge],
                 wrap=True,
-                spacing=6,
+                spacing=self._BADGE_GAP_PX,
                 run_spacing=4,
                 vertical_alignment=ft.CrossAxisAlignment.CENTER,
             ),
             padding=ft.Padding.only(bottom=2),
         )
-        self.subtitle_text = ft.Text(self._subtitle_label(body_width), size=13)
+        self.subtitle_text = ft.Text("", size=13)
+        self._sync_responsive_labels(body_width)
         self.list_tile = ft.ListTile(
             leading=leading_icon,
             title=self.title_row,
@@ -80,16 +92,87 @@ class DailyReviewTile(ft.Card):
         )
         self.content = self.list_tile
 
+    @staticmethod
+    def _make_pill_badge(
+        label: str,
+        *,
+        color: str,
+        dark: bool,
+        visible: bool,
+    ) -> tuple[ft.Text, ft.Container]:
+        text = ft.Text(
+            label,
+            size=11,
+            weight=ft.FontWeight.W_600,
+            color=color,
+            no_wrap=True,
+        )
+        badge = ft.Container(
+            content=text,
+            padding=ft.Padding.symmetric(horizontal=7, vertical=2),
+            border_radius=12,
+            bgcolor=ft.Colors.with_opacity(0.14 if dark else 0.10, color),
+            border=ft.Border.all(1, ft.Colors.with_opacity(0.45 if dark else 0.35, color)),
+            visible=visible,
+        )
+        return text, badge
+
     def apply_width(self, body_width: float | None) -> None:
-        """Show the full breakdown only when it fits on one line at ``body_width``."""
+        """Show full subtitle breakdown on 1 line when wide, or fitting pills when narrow."""
         self._body_width = body_width
-        self.subtitle_text.value = self._subtitle_label(body_width)
+        self._sync_responsive_labels(body_width)
+
+    def _available_px(self, body_width: float | None) -> float | None:
+        if body_width is None:
+            return None
+        return max(0.0, float(body_width) - self._LIST_TILE_CHROME_PX)
 
     def _fits_single_line(self, text: str, body_width: float | None) -> bool:
-        if body_width is None:
+        available_px = self._available_px(body_width)
+        if available_px is None:
             return True
-        available_px = max(0.0, float(body_width) - self._LIST_TILE_CHROME_PX)
         return (len(text) * self._SUBTITLE_CHAR_PX) <= available_px
+
+    def _badge_width_px(self, label: str) -> float:
+        return self._BADGE_CHROME_PX + len(label) * self._BADGE_CHAR_PX
+
+    def _sync_responsive_labels(self, body_width: float | None) -> None:
+        self.subtitle_text.value = self._subtitle_label(body_width)
+        self.new_badge.visible = False
+        self.extra_badge.visible = False
+
+        s = self.summary
+        if s.today_queue_count <= 0 or body_width is None:
+            return
+        # Show compact breakdown pills only when the subtitle breakdown was omitted.
+        if "(" in self.subtitle_text.value:
+            return
+
+        available_px = self._available_px(body_width)
+        if available_px is None or available_px <= 0:
+            return
+
+        count_w = self._badge_width_px(self.count_badge_text.value or "")
+        if self._TITLE_WIDTH_PX + self._BADGE_GAP_PX + count_w <= available_px:
+            remaining_px = available_px - self._TITLE_WIDTH_PX - self._BADGE_GAP_PX - count_w
+        else:
+            remaining_px = available_px - count_w
+
+        if s.today_new_count > 0:
+            new_label = f"{s.today_new_count} new"
+            new_w = self._badge_width_px(new_label) + self._BADGE_GAP_PX
+            if new_w <= remaining_px:
+                self.new_badge_text.value = new_label
+                self.new_badge.visible = True
+                remaining_px -= new_w
+
+        if s.extra_available_count > 0:
+            extra_label = f"+{s.extra_available_count} more"
+            extra_w = self._badge_width_px(extra_label) + self._BADGE_GAP_PX
+            if extra_w <= remaining_px:
+                self.extra_badge_text.value = extra_label
+                self.extra_badge.visible = True
+                remaining_px -= extra_w
 
     def _title_label(self) -> str:
         return "Daily review"

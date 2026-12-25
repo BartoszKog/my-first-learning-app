@@ -49,6 +49,7 @@ DEFAULT_VIEWPORTS = [
 ]
 
 NARROW_VIEWPORT = Viewport("phone-narrow-320x568", 320, 568)
+DESKTOP_VIEWPORT = Viewport("desktop-wide-1280x800", 1280, 800)
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 ROUTE_TIMEOUT_S = 10.0
@@ -253,9 +254,10 @@ def _capture_screenshots(
         try:
             for theme in themes:
                 for vp in viewports:
+                    effective_dpr = 1.0 if vp.width >= 1024 else dpr
                     context = browser.new_context(
                         viewport={"width": vp.width, "height": vp.height},
-                        device_scale_factor=dpr,
+                        device_scale_factor=effective_dpr,
                         color_scheme=theme,
                     )
                     # The app reads its theme from SharedPreferences (localStorage on
@@ -371,9 +373,17 @@ def build_parser() -> argparse.ArgumentParser:
         help="Custom viewport WIDTHxHEIGHT or label=WIDTHxHEIGHT (repeatable).",
     )
     parser.add_argument(
+        "--include-desktop",
+        action="store_true",
+        help="Include wide desktop regression viewport (1280x800) alongside phone viewports.",
+    )
+    parser.add_argument(
         "--all-viewports",
         action="store_true",
-        help="Include narrow 320x568 viewport (simulates 360px with enlarged system font).",
+        help=(
+            "Include narrow 320x568 phone stress viewport and wide 1280x800 desktop "
+            "regression viewport."
+        ),
     )
     parser.add_argument(
         "--theme",
@@ -393,7 +403,7 @@ def build_parser() -> argparse.ArgumentParser:
         "--dpr",
         type=float,
         default=2.0,
-        help="Device pixel ratio for crisp text inspection (default: 2.0).",
+        help="Device pixel ratio for mobile viewports (default: 2.0; wide >=1024px uses 1.0).",
     )
     parser.add_argument(
         "--wait-ms",
@@ -448,8 +458,11 @@ def main(argv: list[str] | None = None) -> int:
     )
 
     viewports = args.viewports or list(DEFAULT_VIEWPORTS)
-    if args.all_viewports and not args.viewports:
-        viewports = [NARROW_VIEWPORT, *viewports]
+    if not args.viewports:
+        if args.all_viewports:
+            viewports = [NARROW_VIEWPORT, *viewports, DESKTOP_VIEWPORT]
+        elif args.include_desktop:
+            viewports = [*viewports, DESKTOP_VIEWPORT]
 
     proc: subprocess.Popen[str] | None = None
     try:

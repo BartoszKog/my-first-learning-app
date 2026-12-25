@@ -279,7 +279,7 @@ class ProgressBar(ft.Column):
             return
         self.current_qty += amount
         if self.current_qty > self.max_qty:
-            raise Exception("The current quantity is greater than the maximum quantity.")
+            raise ValueError("The current quantity is greater than the maximum quantity.")
         self._refresh()
 
     def set_max_qty(self, qty: int):

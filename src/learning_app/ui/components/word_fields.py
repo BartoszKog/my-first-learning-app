@@ -1,6 +1,5 @@
 import random as rd
 from fractions import Fraction
-from typing import Dict
 
 import flet as ft
 
@@ -32,7 +31,7 @@ class WordFields(BaseWordField):
         self._form_width = width
         field_width = learn_words_field_width(width, page)
 
-        self.dict_word_fields: Dict[str, WordField] = {}
+        self.dict_word_fields: dict[str, WordField] = {}
         self._saved_retry_state: dict[object, tuple[str, set[str]]] = {}
         self._check_newly_correct = 0
         self._check_newly_close = 0

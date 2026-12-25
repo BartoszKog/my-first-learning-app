@@ -17,9 +17,18 @@ from learning_app.ui.route_paths import REVIEW_ROUTE, REVIEW_SESSION_ROUTE
 class DailyReviewTile(ft.Card):
     """Entry card shown above set tiles on Home for daily SRS flashcards."""
 
-    def __init__(self, summary: ReviewDashboardSummary | None = None):
+    _LIST_TILE_CHROME_PX = 170.0
+    _SUBTITLE_CHAR_PX = 7.0
+
+    def __init__(
+        self,
+        summary: ReviewDashboardSummary | None = None,
+        *,
+        body_width: float | None = None,
+    ):
         super().__init__()
         self.summary = summary if summary is not None else get_review_dashboard_summary()
+        self._body_width: float | None = body_width
         self.margin = 5
 
         has_due = self.summary.today_queue_count > 0
@@ -60,7 +69,7 @@ class DailyReviewTile(ft.Card):
             ),
             padding=ft.Padding.only(bottom=2),
         )
-        self.subtitle_text = ft.Text(self._subtitle_label(), size=13)
+        self.subtitle_text = ft.Text(self._subtitle_label(body_width), size=13)
         self.list_tile = ft.ListTile(
             leading=leading_icon,
             title=self.title_row,
@@ -70,6 +79,17 @@ class DailyReviewTile(ft.Card):
             min_height=72,
         )
         self.content = self.list_tile
+
+    def apply_width(self, body_width: float | None) -> None:
+        """Show the full breakdown only when it fits on one line at ``body_width``."""
+        self._body_width = body_width
+        self.subtitle_text.value = self._subtitle_label(body_width)
+
+    def _fits_single_line(self, text: str, body_width: float | None) -> bool:
+        if body_width is None:
+            return True
+        available_px = max(0.0, float(body_width) - self._LIST_TILE_CHROME_PX)
+        return (len(text) * self._SUBTITLE_CHAR_PX) <= available_px
 
     def _title_label(self) -> str:
         return "Daily review"
@@ -81,7 +101,7 @@ class DailyReviewTile(ft.Card):
             return f"{count} {noun}"
         return ""
 
-    def _subtitle_label(self) -> str:
+    def _subtitle_label(self, body_width: float | None = None) -> str:
         s = self.summary
         if s.today_queue_count > 0:
             parts: list[str] = []
@@ -92,21 +112,34 @@ class DailyReviewTile(ft.Card):
             if s.extra_available_count > 0:
                 parts.append(f"{s.extra_available_count} more waiting")
             breakdown = " · ".join(parts)
-            return f"Tap to start flashcards ({breakdown})" if breakdown else "Tap to start flashcards"
+            full_label = (
+                f"Tap to start flashcards ({breakdown})"
+                if breakdown
+                else "Tap to start flashcards"
+            )
+            if breakdown and not self._fits_single_line(full_label, body_width):
+                return "Tap to start flashcards"
+            return full_label
         if s.extra_available_count > 0:
             if (
                 s.reviewed_today == 0
                 and s.extra_due_available == 0
                 and s.daily_new_limit == 0
             ):
-                return f"New cards paused · {s.extra_new_available} new available"
+                full_label = f"New cards paused · {s.extra_new_available} new available"
+                if not self._fits_single_line(full_label, body_width):
+                    return "New cards paused"
+                return full_label
             extra_parts: list[str] = []
             if s.extra_due_available > 0:
                 extra_parts.append(f"{s.extra_due_available} due")
             if s.extra_new_available > 0:
                 extra_parts.append(f"{s.extra_new_available} new")
             detail = ", ".join(extra_parts) if extra_parts else f"{s.extra_available_count} more"
-            return f"Daily goal reached ({s.reviewed_today} done) · {detail} waiting"
+            full_label = f"Daily goal reached ({s.reviewed_today} done) · {detail} waiting"
+            if not self._fits_single_line(full_label, body_width):
+                return f"Daily goal reached ({s.reviewed_today} done)"
+            return full_label
         if s.total_in_reviews > 0:
             return "All caught up for today"
         return "Mark words as Known to start daily flashcards"

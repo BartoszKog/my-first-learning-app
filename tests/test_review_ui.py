@@ -777,6 +777,12 @@ def test_daily_review_tile_and_hub_show_capped_queue_and_waiting_counts():
     assert tile_mixed.count_badge_text.value == "17 cards"
     assert "12 due · 5 new · 5 more waiting" in tile_mixed.subtitle_text.value
 
+    # Narrow mobile width omits the multi-line breakdown; wide width restores it on one line
+    tile_mixed.apply_width(340)
+    assert tile_mixed.subtitle_text.value == "Tap to start flashcards"
+    tile_mixed.apply_width(720)
+    assert "12 due · 5 new · 5 more waiting" in tile_mixed.subtitle_text.value
+
     hub.refresh_content()
     assert hub.summary_title.value == "17 cards ready today"
     assert "12 due · 5 new in today's queue" in hub.summary_subtitle.value

@@ -148,7 +148,10 @@ else:
     self.words.bad_answer_at_current_row()
 ```
 
-Those helpers run only on the **first** Check of a card in a session.
+Those helpers run only on the **first** graded Check of a card in a session.
+When a Check is a close typo (orange highlight), grading, progress, and retry
+scheduling wait until the user picks **Next** (wrong) or **Count as correct**
+(correct); leaving the session before choosing does not write statistics.
 
 ## Retry until correct {#retry-until-correct}
 
@@ -157,8 +160,9 @@ Retry is a session-level UI rule driven by the set's effective
 Check always becomes **Next** so the session never blocks on one card. When
 retry is on:
 
-1. The first wrong Check calls `bad_answer_at_current_row()` once and marks the
-   card as already graded for this session.
+1. The first wrong Check (or choosing **Next** on a close typo) calls
+   `bad_answer_at_current_row()` once and marks the card as already graded for
+   this session.
 2. The card is re-inserted later in the session queue via
    `AppData.requeue_current_row(offset)`. Base offset is `3` for cards with no
    prior mistakes and `2` for cards with prior mistakes; repeated misses of the
@@ -170,8 +174,9 @@ retry is on:
    the card is finally answered correctly (or on Check when retry is off). On
    word-formation cards while retry is on, each Check adds the share of fields
    newly answered correctly on that attempt (one of four fields is `0.25`);
-   fields already locked from an earlier attempt are not counted again, and all
-   attempts on one card still add up to `1`.
+   fields already locked from an earlier attempt are not counted again, close
+   fields count when accepted via **Count as correct**, and all attempts on one
+   card still add up to `1`.
 
 On word-formation sets, `WordFields` saves the card's prompt word and already-
 green fields per session so that when the card returns later, correct fields

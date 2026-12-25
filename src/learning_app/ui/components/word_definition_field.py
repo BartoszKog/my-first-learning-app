@@ -3,6 +3,7 @@ import pandas as pd
 
 from learning_app.data.constants import EXAMPLE_SENTENCE_COLUMN, WordDefinitions
 from learning_app.data.example_sentence import (
+    closest_gap_typo,
     display_form,
     example_sentence_error,
     matches_gap_answers,
@@ -108,6 +109,7 @@ class WordDefinitionField(BaseWordField):
             self.word,
             self.word.feedback,
             self.check_row,
+            self.accept_button,
         ]
 
         self.menu_control = WordListMenu(file_name, on_back=self.back, width=width)
@@ -123,7 +125,7 @@ class WordDefinitionField(BaseWordField):
         self.word.feedback.width = field_width
         self.exampleText.width = field_width
         self.pb.width = field_width
-        self._apply_session_chrome_widths(field_width, metrics.form_width)
+        self._apply_session_chrome_widths(field_width, metrics.form_width, metrics=metrics)
         if self.menu_control in self.controls:
             self.menu_control.apply_layout(metrics)
         elif control_is_on_page(self):
@@ -135,10 +137,34 @@ class WordDefinitionField(BaseWordField):
         gaps_filled = self._blank_gaps_shown and matches_gap_answers(typed, self._example)
         if self.word.contain_word(good_word) or gaps_filled:
             self.word.indicate_good_answer(good_word)
-            return True
-        else:
-            self.word.indicate_bad_answer(good_word)
-            return False
+            return "correct"
+        word_close = self.word.is_close_word(good_word)
+        gap_typo = (
+            closest_gap_typo(typed, self._example)
+            if self._blank_gaps_shown
+            else None
+        )
+        if word_close or gap_typo is not None:
+            diff_target = None
+            if gap_typo is not None:
+                if not word_close:
+                    diff_target = gap_typo
+                else:
+                    from learning_app.data.answer_diff import (
+                        closest_alternative,
+                        damerau_levenshtein_distance,
+                    )
+
+                    word_target = closest_alternative(typed, str(good_word)).lower()
+                    typed_norm = typed.strip().lower()
+                    if damerau_levenshtein_distance(
+                        typed_norm, gap_typo.strip().lower()
+                    ) < damerau_levenshtein_distance(typed_norm, word_target):
+                        diff_target = gap_typo
+            self.word.indicate_close_answer(good_word, diff_expected=diff_target)
+            return "close"
+        self.word.indicate_bad_answer(good_word)
+        return "wrong"
 
     def set_next_word(self):
         if self.words.it_is_not_last_index_of_group():

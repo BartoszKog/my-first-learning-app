@@ -8,12 +8,15 @@ from learning_app.ui.keyboard_shortcuts import (
     is_ctrl_b,
     is_ctrl_enter,
     is_ctrl_s,
+    is_ctrl_shift_enter,
     pop_ctrl_b_action,
     pop_ctrl_enter_action,
     pop_ctrl_s_action,
+    pop_ctrl_shift_enter_action,
     push_ctrl_b_action,
     push_ctrl_enter_action,
     push_ctrl_s_action,
+    push_ctrl_shift_enter_action,
     reset_ctrl_enter_actions_for_tests,
 )
 
@@ -37,9 +40,45 @@ def test_is_ctrl_enter_accepts_ctrl_or_meta_enter():
     assert is_ctrl_enter(_event(ctrl=True))
     assert is_ctrl_enter(_event(meta=True, key="Return"))
     assert is_ctrl_enter(_event(ctrl=True, key="Numpad Enter"))
+    assert not is_ctrl_enter(_event(ctrl=True, shift=True))
     assert not is_ctrl_enter(_event(ctrl=True, key="A"))
     assert not is_ctrl_enter(_event(key="Enter"))
     assert not is_ctrl_enter(_event(ctrl=True, alt=True))
+
+
+def test_is_ctrl_shift_enter_accepts_ctrl_or_meta_shift_enter():
+    assert is_ctrl_shift_enter(_event(ctrl=True, shift=True))
+    assert is_ctrl_shift_enter(_event(meta=True, shift=True, key="Return"))
+    assert is_ctrl_shift_enter(_event(ctrl=True, shift=True, key="Numpad Enter"))
+    assert not is_ctrl_shift_enter(_event(ctrl=True))
+    assert not is_ctrl_shift_enter(_event(shift=True))
+    assert not is_ctrl_shift_enter(_event(ctrl=True, shift=True, alt=True))
+
+
+def test_ctrl_shift_enter_dispatches_separately_from_ctrl_enter():
+    reset_ctrl_enter_actions_for_tests()
+    page = _fake_page()
+    calls = []
+    def enter_action(e):
+        calls.append("enter")
+
+    def shift_action(e):
+        calls.append("shift_enter")
+
+    push_ctrl_enter_action(page, enter_action)
+    push_ctrl_shift_enter_action(page, shift_action)
+
+    page.on_keyboard_event(_event(ctrl=True, key="Enter"))
+    page.on_keyboard_event(_event(ctrl=True, shift=True, key="Enter"))
+    assert calls == ["enter", "shift_enter"]
+
+    pop_ctrl_shift_enter_action(page, shift_action)
+    page.on_keyboard_event(_event(ctrl=True, shift=True, key="Enter"))
+    # With no shift handler registered, Ctrl+Shift+Enter does not fall through to Ctrl+Enter.
+    assert calls == ["enter", "shift_enter"]
+
+    pop_ctrl_enter_action(page, enter_action)
+    reset_ctrl_enter_actions_for_tests()
 
 
 def test_is_ctrl_b_accepts_variants():

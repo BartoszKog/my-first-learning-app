@@ -85,6 +85,17 @@ underlined. The diff comes from `answer_diff.diff_answer` against the closest
 slash alternative. Text too different from the answer is shown without marks.
 `reset`, `disable`, and a correct answer hide it, so Next starts clean.
 
+When every non-exact field on a card is a close typo (evaluated by
+`answer_diff.is_close_typo` using length-scaled Damerau-Levenshtein distance,
+plus `example_sentence.closest_gap_typo` when definition blank gaps are shown),
+those fields highlight in orange instead of red and a secondary **Count as
+correct** button appears below **Next**. Grading, session progress, and retry
+scheduling wait for the user's choice: **Next** (or **Ctrl+Enter**) counts the
+card as wrong, while **Count as correct** (or **Ctrl+Shift+Enter** on desktop)
+counts the whole card as correct and advances to the next card. On
+word-formation cards, if any field is clearly wrong (or blank), the whole card
+is graded wrong immediately without offering **Count as correct**.
+
 `WordDefinitionField` adds a speaker button to the right of Check. It stays
 disabled until Check reveals the word, then `AppSession.speak` plays the
 **word** column (not the definition) in the set's effective language. An
@@ -99,9 +110,10 @@ When the card is one correct answer from Known (`1/0/0`, or `1/1/1` on the
 Check: "A correct answer will mark this card as Known." The line hides after
 Check, including while the button says Next. On a desktop session a shortcut
 bar sits at the bottom of the view: **Ctrl+Enter** follows Check / Next,
-**Ctrl+B** is Back, and **Ctrl+S** appears for definitions only after the word
-is revealed. Phones and tablets (Android, iOS) omit that bar and do not
-register those session shortcuts.
+**Ctrl+B** is Back, **Ctrl+S** appears for definitions only after the word is
+revealed, and **Ctrl+Shift+Enter** appears only while **Count as correct** is
+available. Phones and tablets (Android, iOS) omit that bar and do not register
+those session shortcuts.
 
 `WordListMenu` in `ui/screens/word_list_menu.py` sits beside these controls for
 the learn menu list; it is a screen helper, not under `components/`. Its
@@ -118,10 +130,11 @@ follows `speakers_example` and reads that filled sentence.
 
 **Ctrl+Enter** activates the primary action on these screens: **Start** on the
 word list, and **Check** / **Next** during a learn session on a non-mobile
-device.
-After the shortcut (and when a session starts), focus moves to the first empty
-editable answer field so typing can continue without a mouse click. Learn
-screens push that action through `ui/keyboard_shortcuts.py` while mounted.
+device. When **Count as correct** is shown for a close typo,
+**Ctrl+Shift+Enter** accepts the card as correct and advances.
+After either shortcut (and when a session starts), focus moves to the first
+empty editable answer field so typing can continue without a mouse click. Learn
+screens push those actions through `ui/keyboard_shortcuts.py` while mounted.
 App-wide **Ctrl+B** calls a screen-registered back handler when one is mounted
 (edit-set: same as **Back**, including unsaved-changes confirm), otherwise
 `go_back`; see [Navigation](../guides/navigation.md). The word-list and

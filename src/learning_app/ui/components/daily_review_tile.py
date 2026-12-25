@@ -9,6 +9,7 @@ from learning_app.data.review_service import (
     get_review_dashboard_summary,
 )
 from learning_app.ui.app_session import AppSession
+from learning_app.ui.app_theme import AppTheme
 from learning_app.ui.navigation import navigate_to, push_view
 from learning_app.ui.route_paths import REVIEW_ROUTE, REVIEW_SESSION_ROUTE
 
@@ -22,6 +23,8 @@ class DailyReviewTile(ft.Card):
         self.margin = 5
 
         has_due = self.summary.today_queue_count > 0
+        dark = AppTheme.is_dark_mode()
+        accent = ft.Colors.TEAL_300 if dark else ft.Colors.TEAL_700
         leading_icon = ft.Icon(
             ft.Icons.STYLE if has_due else ft.Icons.CHECK_CIRCLE_OUTLINE,
             color=ft.Colors.TEAL if has_due else ft.Colors.BLUE_GREY_400,
@@ -32,25 +35,51 @@ class DailyReviewTile(ft.Card):
             on_click=self.on_manage_click,
         )
         self.title_text = ft.Text(self._title_label(), size=16, weight=ft.FontWeight.BOLD)
+        self.count_badge_text = ft.Text(
+            self._count_badge_label(),
+            size=12,
+            weight=ft.FontWeight.W_600,
+            color=accent,
+            no_wrap=True,
+        )
+        self.count_badge = ft.Container(
+            content=self.count_badge_text,
+            padding=ft.Padding.symmetric(horizontal=8, vertical=2),
+            border_radius=12,
+            bgcolor=ft.Colors.with_opacity(0.14 if dark else 0.10, accent),
+            border=ft.Border.all(1, ft.Colors.with_opacity(0.45 if dark else 0.35, accent)),
+            visible=has_due,
+        )
+        self.title_row = ft.Container(
+            content=ft.Row(
+                [self.title_text, self.count_badge],
+                wrap=True,
+                spacing=6,
+                run_spacing=4,
+                vertical_alignment=ft.CrossAxisAlignment.CENTER,
+            ),
+            padding=ft.Padding.only(bottom=2),
+        )
         self.subtitle_text = ft.Text(self._subtitle_label(), size=13)
         self.list_tile = ft.ListTile(
             leading=leading_icon,
-            title=self.title_text,
+            title=self.title_row,
             subtitle=self.subtitle_text,
             trailing=self.manage_button,
             on_click=self.on_tile_click,
-            content_padding=ft.Padding.only(left=12, right=4, top=4, bottom=4),
-            horizontal_spacing=10,
             min_height=72,
         )
         self.content = self.list_tile
 
     def _title_label(self) -> str:
+        return "Daily review"
+
+    def _count_badge_label(self) -> str:
         count = self.summary.today_queue_count
         if count > 0:
             noun = "card" if count == 1 else "cards"
-            return f"Daily review · {count} {noun}"
-        return "Daily review"
+            return f"{count} {noun}"
+        return ""
 
     def _subtitle_label(self) -> str:
         s = self.summary

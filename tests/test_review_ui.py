@@ -167,7 +167,9 @@ def test_daily_review_tile_visible_on_home_only():
     export = TilesContainer(export_mode=True)
 
     assert isinstance(home.list_view.controls[0], DailyReviewTile)
-    assert "2 cards" in home.list_view.controls[0].title_text.value
+    assert home.list_view.controls[0].title_text.value == "Daily review"
+    assert home.list_view.controls[0].count_badge.visible is True
+    assert home.list_view.controls[0].count_badge_text.value == "2 cards"
     assert not any(isinstance(c, DailyReviewTile) for c in export.list_view.controls)
 
     home.searching = True
@@ -755,7 +757,9 @@ def test_daily_review_tile_and_hub_show_capped_queue_and_waiting_counts():
     ReviewPreferences.daily_review_limit = 10
 
     tile = DailyReviewTile()
-    assert tile.title_text.value == "Daily review · 10 cards"
+    assert tile.title_text.value == "Daily review"
+    assert tile.count_badge.visible is True
+    assert tile.count_badge_text.value == "10 cards"
     assert "10 due" in tile.subtitle_text.value
     assert "12 more waiting" in tile.subtitle_text.value
     assert "10 new" not in tile.subtitle_text.value
@@ -768,7 +772,9 @@ def test_daily_review_tile_and_hub_show_capped_queue_and_waiting_counts():
     # Daily cap 20, new cap 5 -> 12 due + 5 new in today's queue, 5 new waiting
     ReviewPreferences.daily_review_limit = 20
     tile_mixed = DailyReviewTile()
-    assert tile_mixed.title_text.value == "Daily review · 17 cards"
+    assert tile_mixed.title_text.value == "Daily review"
+    assert tile_mixed.count_badge.visible is True
+    assert tile_mixed.count_badge_text.value == "17 cards"
     assert "12 due · 5 new · 5 more waiting" in tile_mixed.subtitle_text.value
 
     hub.refresh_content()
@@ -1137,6 +1143,7 @@ def test_review_hub_and_tile_show_new_cards_paused_when_daily_new_limit_is_zero(
 
     tile = DailyReviewTile()
     assert tile.title_text.value == "Daily review"
+    assert tile.count_badge.visible is False
     assert tile.subtitle_text.value == "New cards paused · 2 new available"
 
 

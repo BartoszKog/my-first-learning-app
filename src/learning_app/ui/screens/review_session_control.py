@@ -138,7 +138,12 @@ class ReviewSessionControl(RoutableScreenMixin, ft.Column):
         self.back_button = ft.IconButton(
             icon=ft.Icons.ARROW_BACK,
             tooltip="Back (Ctrl+B)",
+            width=40,
             on_click=self.on_back_click,
+        )
+        self.top_bar_balance_spacer = ft.Container(
+            width=40,
+            visible=(width >= 420),
         )
         self._set_chip_icon = ft.Icon(ft.Icons.STYLE, size=15)
         self.set_chip_text = ft.Text(
@@ -147,12 +152,13 @@ class ReviewSessionControl(RoutableScreenMixin, ft.Column):
             weight=ft.FontWeight.W_500,
             max_lines=1,
             overflow=ft.TextOverflow.ELLIPSIS,
-            expand=True,
+            max_width=self._set_chip_text_max_width(width),
         )
         self.set_chip = ft.Container(
             content=ft.Row(
                 [self._set_chip_icon, self.set_chip_text],
                 spacing=6,
+                tight=True,
                 vertical_alignment=ft.CrossAxisAlignment.CENTER,
             ),
             padding=ft.Padding.symmetric(horizontal=10, vertical=5),
@@ -163,18 +169,21 @@ class ReviewSessionControl(RoutableScreenMixin, ft.Column):
         self.exclude_button = ft.IconButton(
             icon=ft.Icons.REMOVE_CIRCLE_OUTLINE,
             tooltip="Remove card from daily reviews",
+            width=40,
             disabled=True,
             on_click=self.on_exclude_click,
         )
         self.undo_button = ft.IconButton(
             icon=ft.Icons.UNDO,
             tooltip="Undo last action (Ctrl+Z)",
+            width=40,
             disabled=True,
             on_click=self.on_undo_click,
         )
         self.top_bar = ft.Row(
             [
                 self.back_button,
+                self.top_bar_balance_spacer,
                 ft.Container(
                     content=self.set_chip,
                     expand=True,
@@ -988,12 +997,21 @@ class ReviewSessionControl(RoutableScreenMixin, ft.Column):
         if page is not None:
             page.show_dialog(ft.SnackBar(content=ft.Text(message)))
 
+    @staticmethod
+    def _set_chip_text_max_width(form_width: float) -> float:
+        # 40px per top-bar button (3 buttons + optional 40px left balance spacer),
+        # plus 8px outer horizontal slot padding, 20px pill padding, 15px icon, 6px gap.
+        side_buttons_width = 160 if form_width >= 420 else 120
+        return max(48.0, form_width - side_buttons_width - 8 - 20 - 15 - 6)
+
     def apply_layout(self, metrics: LayoutMetrics | None = None) -> None:
         metrics = self.resolve_layout_metrics(metrics)
         width_changed = abs(metrics.form_width - self._form_width) >= 0.5
         self._form_width = metrics.form_width
         inner_width = max(0, metrics.form_width - 32)
         self.top_bar.width = metrics.form_width
+        self.top_bar_balance_spacer.visible = metrics.form_width >= 420
+        self.set_chip_text.max_width = self._set_chip_text_max_width(metrics.form_width)
         self.progress_bar.width = metrics.form_width
         self.centered_stage.width = metrics.form_width
         self.stage_column.width = metrics.form_width

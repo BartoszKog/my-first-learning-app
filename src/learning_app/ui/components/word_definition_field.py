@@ -145,7 +145,22 @@ class WordDefinitionField(BaseWordField):
             else None
         )
         if word_close or gap_typo is not None:
-            diff_target = gap_typo if gap_typo is not None and not word_close else None
+            diff_target = None
+            if gap_typo is not None:
+                if not word_close:
+                    diff_target = gap_typo
+                else:
+                    from learning_app.data.answer_diff import (
+                        closest_alternative,
+                        damerau_levenshtein_distance,
+                    )
+
+                    word_target = closest_alternative(typed, str(good_word)).lower()
+                    typed_norm = typed.strip().lower()
+                    if damerau_levenshtein_distance(
+                        typed_norm, gap_typo.strip().lower()
+                    ) < damerau_levenshtein_distance(typed_norm, word_target):
+                        diff_target = gap_typo
             self.word.indicate_close_answer(good_word, diff_expected=diff_target)
             return "close"
         self.word.indicate_bad_answer(good_word)

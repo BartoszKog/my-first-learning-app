@@ -563,3 +563,23 @@ def test_mobile_hides_accept_shortcut_hint_and_tooltip(
     assert screen.accept_button.tooltip is None
     assert screen._accept_hint.visible is False
 
+
+def test_definition_close_typo_prefers_closer_gap_target_for_diff(
+    isolated_csv_dir, restore_flags, silent_flet_updates
+):
+    file_name = _save_definition_set(
+        "closer_gap_definitions.csv",
+        word="keep in line",
+        definition="control someone",
+        example="She {keeps} him {in line}.",
+    )
+    screen = _start_definition_session(file_name, retry=True, example_mode="hint")
+
+    # "keps in line" is 1 edit from gap "keeps in line" and 2 edits from word "keep in line".
+    screen.word.value = "keps in line"
+    screen.on_check_click(SimpleNamespace())
+
+    assert screen.word.is_indicated_close() is True
+    assert _feedback_text(screen.word) == "Your answer: keeps in line"
+
+

@@ -130,10 +130,11 @@ follows `speakers_example` and reads that filled sentence.
 
 **Ctrl+Enter** activates the primary action on these screens: **Start** on the
 word list, and **Check** / **Next** during a learn session on a non-mobile
-device.
-After the shortcut (and when a session starts), focus moves to the first empty
-editable answer field so typing can continue without a mouse click. Learn
-screens push that action through `ui/keyboard_shortcuts.py` while mounted.
+device. When **Count as correct** is shown for a close typo,
+**Ctrl+Shift+Enter** accepts the card as correct and advances.
+After either shortcut (and when a session starts), focus moves to the first
+empty editable answer field so typing can continue without a mouse click. Learn
+screens push those actions through `ui/keyboard_shortcuts.py` while mounted.
 App-wide **Ctrl+B** calls a screen-registered back handler when one is mounted
 (edit-set: same as **Back**, including unsaved-changes confirm), otherwise
 `go_back`; see [Navigation](../guides/navigation.md). The word-list and

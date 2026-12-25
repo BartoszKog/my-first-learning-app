@@ -19,6 +19,7 @@ from learning_app.ui.app_session import AppSession
 from learning_app.ui.keyboard_shortcuts import install_keyboard_shortcuts
 from learning_app.ui.learn_preferences import LearnPreferences
 from learning_app.ui.preferences import get_shared_preferences
+from learning_app.ui.review_preferences import ReviewPreferences
 from learning_app.ui.tts_preferences import TtsPreferences
 from learning_app.ui.route_paths import CREATE_SET_ROUTE, IMPORT_EXPORT_ROUTE
 from learning_app.utils.greetings import Greetings
@@ -159,4 +160,5 @@ async def main(page: ft.Page):
     AppTheme.sync_from_page(page)
     await TtsPreferences.load_from_preferences()
     await LearnPreferences.load_from_preferences()
+    await ReviewPreferences.load_from_preferences()
     await initialize_routes(page)

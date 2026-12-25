@@ -6,6 +6,7 @@ import flet as ft
 from learning_app.data.app_data import get_file_names_and_titles
 from learning_app.data.constants import FilesColumns, SetSortMode
 from learning_app.ui.components.content_tile import ContentTile
+from learning_app.ui.components.daily_review_tile import DailyReviewTile
 from learning_app.ui.layout_host import control_is_on_page
 from learning_app.ui.layout_metrics import LayoutMetrics, LayoutMetricsStore
 from learning_app.ui.page_functions import create_alert_dialog
@@ -179,6 +180,10 @@ class TilesContainer(ft.Container):
         ]
         if self.searching:
             return tiles
+        if not self.export_mode:
+            self.daily_review_tile = DailyReviewTile()
+            return [self.daily_review_tile, self.sort_bar] + tiles
+        self.daily_review_tile = None
         return [self.sort_bar] + tiles
 
     def __tile_controls(self):

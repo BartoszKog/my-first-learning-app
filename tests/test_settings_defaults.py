@@ -13,6 +13,11 @@ from learning_app.ui.learn_preferences import (
     WORD_FORMATIONS_QUEUE_SIZE_KEY,
     LearnPreferences,
 )
+from learning_app.ui.review_preferences import (
+    DAILY_NEW_LIMIT_KEY,
+    DAILY_REVIEW_LIMIT_KEY,
+    ReviewPreferences,
+)
 from learning_app.ui.tts_preferences import (
     AUTO_SPEAK_DEFINITIONS_KEY,
     DEFAULT_LANGUAGE,
@@ -62,6 +67,8 @@ def restore_settings_preferences():
     words_queue = LearnPreferences.word_formations_queue_size
     definitions_queue = LearnPreferences.definitions_queue_size
     example_mode = LearnPreferences.example_mode
+    daily_new = ReviewPreferences.daily_new_limit
+    daily_review = ReviewPreferences.daily_review_limit
     yield
     AppTheme.theme_mode = theme_mode
     AppTheme.dark_theme_slider_value = dark_slider
@@ -78,6 +85,8 @@ def restore_settings_preferences():
     LearnPreferences.word_formations_queue_size = words_queue
     LearnPreferences.definitions_queue_size = definitions_queue
     LearnPreferences.example_mode = example_mode
+    ReviewPreferences.daily_new_limit = daily_new
+    ReviewPreferences.daily_review_limit = daily_review
 
 
 def _patch_storage(monkeypatch) -> MemoryPreferences:
@@ -89,6 +98,7 @@ def _patch_storage(monkeypatch) -> MemoryPreferences:
     for target in (
         "learning_app.ui.screens.settings_control.get_shared_preferences",
         "learning_app.ui.learn_preferences.get_shared_preferences",
+        "learning_app.ui.review_preferences.get_shared_preferences",
         "learning_app.ui.tts_preferences.get_shared_preferences",
         "learning_app.ui.app_theme.get_shared_preferences",
     ):
@@ -121,6 +131,8 @@ def _apply_saved_defaults() -> None:
     )
     LearnPreferences.definitions_queue_size = LearnPreferences.DEFINITIONS_QUEUE_DEFAULT
     LearnPreferences.example_mode = LearnPreferences.EXAMPLE_MODE_DEFAULT
+    ReviewPreferences.daily_new_limit = ReviewPreferences.DAILY_NEW_LIMIT_DEFAULT
+    ReviewPreferences.daily_review_limit = ReviewPreferences.DAILY_REVIEW_LIMIT_DEFAULT
 
 
 def _apply_custom_settings() -> None:
@@ -139,6 +151,8 @@ def _apply_custom_settings() -> None:
     LearnPreferences.word_formations_queue_size = 8
     LearnPreferences.definitions_queue_size = 14
     LearnPreferences.example_mode = "after_check"
+    ReviewPreferences.daily_new_limit = 30
+    ReviewPreferences.daily_review_limit = 100
 
 
 def _page(theme_mode):
@@ -299,6 +313,8 @@ async def test_restore_defaults_resets_preferences_and_undo_restores_snapshot(
         WORD_FORMATIONS_QUEUE_SIZE_KEY: "5",
         DEFINITIONS_QUEUE_SIZE_KEY: "10",
         EXAMPLE_MODE_KEY: "hint",
+        DAILY_NEW_LIMIT_KEY: "15",
+        DAILY_REVIEW_LIMIT_KEY: "50",
     }
 
     assert len(page.dialogs) == 1
@@ -366,6 +382,8 @@ async def test_restore_defaults_resets_preferences_and_undo_restores_snapshot(
         WORD_FORMATIONS_QUEUE_SIZE_KEY: "8",
         DEFINITIONS_QUEUE_SIZE_KEY: "14",
         EXAMPLE_MODE_KEY: "after_check",
+        DAILY_NEW_LIMIT_KEY: "30",
+        DAILY_REVIEW_LIMIT_KEY: "100",
     }
     assert demo_calls == []
 
@@ -432,3 +450,70 @@ async def test_restore_defaults_when_already_default_has_no_undo(
     assert snack.action is None
     assert snack.on_action is None
     assert snack.persist is None
+
+
+async def test_settings_review_limit_warning_updates_on_sliders_and_restore_defaults(
+    restore_settings_preferences, monkeypatch
+):
+    from learning_app.ui.layout_metrics import LayoutMetrics
+    from learning_app.ui.screens.settings_control import SettingsControl
+
+    _patch_storage(monkeypatch)
+    _apply_saved_defaults()
+    page, _view = _page(ft.ThemeMode.DARK)
+    page.run_task = lambda fn, *args: None
+    screen = SettingsControl(page)
+
+    # Default (15 <= 50): warning hidden, and slider allows 0..50 in steps of 5
+    assert screen.review_limit_warning_text.visible is False
+    assert screen.review_limit_warning_text.value == ""
+    assert screen.daily_new_limit_slider.slider.min == 0
+    assert screen.daily_new_limit_slider.slider.max == 50
+    assert screen.daily_new_limit_slider.slider.divisions == 10
+
+    # Setting daily new limit to 0 pauses new cards without showing a warning
+    screen.on_daily_new_limit_change(0)
+    assert ReviewPreferences.daily_new_limit == 0
+    assert screen.review_limit_warning_text.visible is False
+    screen.on_daily_new_limit_change(15)
+
+    # Lower daily review limit below daily new limit (15 > 10): warning visible
+    screen.on_daily_review_limit_change(10)
+    assert screen.review_limit_warning_text.visible is True
+    assert "15" in screen.review_limit_warning_text.value
+    assert "10" in screen.review_limit_warning_text.value
+
+    # Lower daily new limit to match (10 <= 10): warning hides
+    screen.on_daily_new_limit_change(10)
+    assert screen.review_limit_warning_text.visible is False
+
+    # Raise daily new limit above daily review limit (30 > 10): warning visible
+    screen.on_daily_new_limit_change(30)
+    assert screen.review_limit_warning_text.visible is True
+    assert "30" in screen.review_limit_warning_text.value
+    assert "10" in screen.review_limit_warning_text.value
+
+    # Layout updates warning width alongside other settings controls
+    screen.apply_layout(
+        LayoutMetrics(
+            viewport_width=800,
+            viewport_height=600,
+            body_width=400,
+            form_width=400,
+            settings_width=420,
+            content_height=500,
+            breakpoint="normal",
+        )
+    )
+    assert screen.review_limit_warning_text.width == 420
+
+    # Restore defaults (15 <= 50) hides warning; Undo brings back (30 > 10) warning
+    await screen.on_restore_defaults_click(SimpleNamespace())
+    assert screen.review_limit_warning_text.visible is False
+
+    snack = page.dialogs[-1]
+    await snack.on_action(None)
+    assert screen.review_limit_warning_text.visible is True
+    assert "30" in screen.review_limit_warning_text.value
+    assert "10" in screen.review_limit_warning_text.value
+

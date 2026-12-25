@@ -8,9 +8,13 @@ from learning_app.data.app_data import (
     save_set,
 )
 from learning_app.data.constants import (
+    CARD_ID_COLUMN,
     CHECKS_COLUMN,
     EXAMPLE_SENTENCE_COLUMN,
+    LAST_CHECKED_AT_COLUMN,
+    LAST_CHECKED_STEP_COLUMN,
     MAX_ROWS,
+    STREAK_COLUMN,
     PartsOfSpeech,
     StatsColumns,
     WordDefinitions,
@@ -264,6 +268,10 @@ class EditSetMenu(RoutableScreenMixin, ft.Column):
             StatsColumns.GOOD_ANSWER.value,
             StatsColumns.WORD_TO_LEARN.value,
             CHECKS_COLUMN,
+            STREAK_COLUMN,
+            LAST_CHECKED_STEP_COLUMN,
+            LAST_CHECKED_AT_COLUMN,
+            CARD_ID_COLUMN,
         ]
 
         new_data = []
@@ -275,6 +283,16 @@ class EditSetMenu(RoutableScreenMixin, ft.Column):
                 index = control.get_index()
 
                 if values and changed:
+                    existing_card_id = None
+                    if (
+                        index is not None
+                        and CARD_ID_COLUMN in existing_data.columns
+                        and index in existing_data.index
+                    ):
+                        raw_id = existing_data.at[index, CARD_ID_COLUMN]
+                        if not pd.isna(raw_id):
+                            existing_card_id = str(raw_id).strip() or None
+
                     existing_data = delete_row_at(existing_data, index)
 
                     values.update({
@@ -283,6 +301,10 @@ class EditSetMenu(RoutableScreenMixin, ft.Column):
                         StatsColumns.GOOD_ANSWER.value: False,
                         StatsColumns.WORD_TO_LEARN.value: False,
                         CHECKS_COLUMN: 0,
+                        STREAK_COLUMN: 0,
+                        LAST_CHECKED_STEP_COLUMN: 0,
+                        LAST_CHECKED_AT_COLUMN: None,
+                        CARD_ID_COLUMN: existing_card_id,
                     })
                     new_data.append(values)
 

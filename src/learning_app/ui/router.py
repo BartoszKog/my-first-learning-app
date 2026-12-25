@@ -14,7 +14,13 @@ from learning_app.ui.layout_host import (
 from learning_app.ui.app_theme import AppTheme
 from learning_app.ui.layout_metrics import LayoutMetrics, LayoutMetricsStore
 from learning_app.ui.route_url import route_params, route_path, routes_match
-from learning_app.ui.route_paths import HOME_ROUTE, IMPORT_EXPORT_ROUTE, SET_EDIT_ROUTE, SET_LEARN_ROUTE
+from learning_app.ui.route_paths import (
+    HOME_ROUTE,
+    IMPORT_EXPORT_ROUTE,
+    REVIEW_ROUTE,
+    SET_EDIT_ROUTE,
+    SET_LEARN_ROUTE,
+)
 from learning_app.ui.route_registry import (
     BodyWrapperKind,
     DEEP_ROUTES,
@@ -142,6 +148,7 @@ def _restore_active_view_state(page: ft.Page, full_route: str):
     _update_drawer_selection(full_route)
     _sync_chrome_for_route(full_route, page)
     _refresh_learn_menu_view(page, full_route)
+    _refresh_review_hub_view(page, full_route)
     _refresh_home_tiles(full_route)
     _apply_layout_for_route(page, route_path(full_route))
 
@@ -207,6 +214,17 @@ def _refresh_home_tiles(full_route: str):
     if route_path(full_route) != HOME_ROUTE or not BodyRegistry.has_home():
         return
     BodyRegistry.get_home().refresh_content()
+
+
+def _refresh_review_hub_view(page: ft.Page, full_route: str):
+    if route_path(full_route) != REVIEW_ROUTE or not page.views:
+        return
+    from learning_app.ui.screens.review_hub_control import ReviewHubControl
+
+    control = find_routable_in_active_view(page, control_type=ReviewHubControl)
+    if control is None:
+        return
+    control.refresh_content()
 
 
 def _detach_shared_chrome_from_views(page: ft.Page):

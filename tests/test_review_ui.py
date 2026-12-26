@@ -1260,4 +1260,77 @@ def test_review_session_exclude_and_ctrl_z_undo_and_retry_preview():
         AppChrome._bottom_appbar = prev_bottom
 
 
+def test_weekly_chart_cap_line_only_in_new_review_mode_and_extends_without_overlap():
+    from datetime import date, timedelta
+
+    from learning_app.data.review_service import DailyActivityPoint
+
+    day0 = date(2026, 12, 25)
+    bars = (
+        DailyActivityPoint(day=day0 - timedelta(days=5), good_count=10, review_cards=10),
+        DailyActivityPoint(day=day0 - timedelta(days=4), good_count=8, review_cards=8),
+        DailyActivityPoint(day=day0 - timedelta(days=3), good_count=20, review_cards=20),
+        DailyActivityPoint(day=day0 - timedelta(days=2), good_count=15, review_cards=15),
+        DailyActivityPoint(day=day0 - timedelta(days=1), good_count=12, review_cards=12),
+        DailyActivityPoint(
+            day=day0,
+            is_today=True,
+            again_count=25,
+            good_count=45,
+            new_cards=10,
+            review_cards=32,
+        ),
+        DailyActivityPoint(
+            day=day0 + timedelta(days=1),
+            is_tomorrow=True,
+            due_forecast=38,
+            new_forecast=12,
+        ),
+    )
+
+    # 1. Ratings mode: never shows the Cap line (even when Today/Tomorrow reach or exceed Cap 50)
+    chart = WeeklyReviewBarChart(
+        bars,
+        daily_review_limit=50,
+        mode=WeeklyReviewBarChart.MODE_RATINGS,
+        width=600,
+    )
+    ratings_stack = chart.plot_holder.content.content.controls[0]
+    assert len(ratings_stack.controls) == 1
+    assert isinstance(ratings_stack.controls[0], ft.Row)
+    assert ratings_stack.width == WeeklyReviewBarChart._MAX_PLOT_WIDTH
+
+    # 2. New / Review mode on desktop (600px): shows Cap 50 extended past the right bar
+    #    with symmetric left balance so the bar area stays centered.
+    chart.set_mode(WeeklyReviewBarChart.MODE_TYPE)
+    wide_stack = chart.plot_holder.content.content.controls[0]
+    assert len(wide_stack.controls) == 3
+    cap_line, cap_label_box, bars_row = wide_stack.controls
+    assert cap_label_box.content.value == "Cap 50"
+    assert cap_label_box.right == 0
+    assert bars_row.width == WeeklyReviewBarChart._MAX_PLOT_WIDTH
+    assert bars_row.left > 0
+    assert wide_stack.width > bars_row.width + bars_row.left
+    assert cap_line.left == bars_row.left
+    assert cap_line.right == 0
+
+    # 3. Medium mobile width (290px): extends cap line to the right without compressing bars too far
+    chart.set_width(290)
+    med_stack = chart.plot_holder.content.content.controls[0]
+    cap_line_m, cap_label_m, bars_row_m = med_stack.controls
+    assert bars_row_m.left == 0
+    assert med_stack.width == 290
+    assert bars_row_m.width < med_stack.width
+    assert cap_label_m.right == 0
+    assert cap_line_m.right == 0
+
+    # 4. Very narrow phone width (228px, 320px viewport): no horizontal room for tail,
+    #    so Cap 50 avoids colliding with the tall Tomorrow bar by moving to the clear left side.
+    chart.set_width(228)
+    narrow_stack = chart.plot_holder.content.content.controls[0]
+    _, cap_label_n, bars_row_n = narrow_stack.controls
+    assert narrow_stack.width == 228
+    assert bars_row_n.width == 228
+    assert cap_label_n.left == 0
+    assert cap_label_n.right is None
 

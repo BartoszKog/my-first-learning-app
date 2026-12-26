@@ -101,6 +101,9 @@ class WeeklyReviewBarChart(ft.Column):
     _BAR_MAX_HEIGHT = 88.0
     _TOP_LABEL_HEIGHT = 16.0
     _MAX_PLOT_WIDTH = 360.0
+    _MIN_SLOT_WIDTH_FOR_CAP_TAIL = 34.0
+    _CAP_LABEL_CHAR_PX = 5.4
+    _CAP_TAIL_PADDING_PX = 10.0
 
     def __init__(
         self,
@@ -235,6 +238,49 @@ class WeeklyReviewBarChart(ft.Column):
             f"Good {point.good_count} · Easy {point.easy_count}"
         )
 
+    def _resolve_cap_plot_layout(
+        self,
+        bar_count: int,
+        *,
+        show_cap_line: bool,
+        cap_label: str,
+    ) -> tuple[float, float, float]:
+        """Return ``(bars_width, left_balance, cap_tail)`` for the bar plot area."""
+        base_width = min(self._chart_width, self._MAX_PLOT_WIDTH)
+        if not show_cap_line:
+            return base_width, 0.0, 0.0
+
+        cap_tail_needed = max(
+            36.0,
+            len(cap_label) * self._CAP_LABEL_CHAR_PX + self._CAP_TAIL_PADDING_PX,
+        )
+        if self._chart_width >= self._MAX_PLOT_WIDTH + 2.0 * cap_tail_needed:
+            return self._MAX_PLOT_WIDTH, cap_tail_needed, cap_tail_needed
+        if self._chart_width >= self._MAX_PLOT_WIDTH + cap_tail_needed:
+            left_balance = min(
+                cap_tail_needed,
+                max(0.0, self._chart_width - self._MAX_PLOT_WIDTH - cap_tail_needed),
+            )
+            return self._MAX_PLOT_WIDTH, left_balance, cap_tail_needed
+
+        min_bars_width = max(120.0, bar_count * self._MIN_SLOT_WIDTH_FOR_CAP_TAIL)
+        if self._chart_width >= min_bars_width + cap_tail_needed:
+            return self._chart_width - cap_tail_needed, 0.0, cap_tail_needed
+
+        return base_width, 0.0, 0.0
+
+    @classmethod
+    def _bar_reaches_cap_label(
+        cls,
+        value: int,
+        scale_max: int,
+        cap_label_bottom: float,
+    ) -> bool:
+        if value <= 0 or scale_max <= 0:
+            return False
+        bar_h = (value / scale_max) * cls._BAR_MAX_HEIGHT
+        return (bar_h + cls._TOP_LABEL_HEIGHT) > cap_label_bottom
+
     def _rebuild(self) -> None:
         colors = _palette()
         for key, chip in self.mode_chips.items():
@@ -253,7 +299,8 @@ class WeeklyReviewBarChart(ft.Column):
         has_any_activity = any(v > 0 for v in values)
 
         show_cap_line = (
-            self._daily_review_limit > 0
+            self.mode == self.MODE_TYPE
+            and self._daily_review_limit > 0
             and max_val >= self._daily_review_limit * 0.4
         )
         scale_max = max(
@@ -263,8 +310,14 @@ class WeeklyReviewBarChart(ft.Column):
         )
 
         bar_count = len(bars)
-        plot_width = min(self._chart_width, self._MAX_PLOT_WIDTH)
-        slot_width = plot_width / max(bar_count, 1)
+        cap_label = f"Cap {self._daily_review_limit}"
+        bars_width, left_balance, cap_tail = self._resolve_cap_plot_layout(
+            bar_count,
+            show_cap_line=show_cap_line,
+            cap_label=cap_label,
+        )
+        total_width = left_balance + bars_width + cap_tail
+        slot_width = bars_width / max(bar_count, 1)
         bar_width = max(14.0, min(30.0, slot_width - 10.0))
         stage_height = self._BAR_MAX_HEIGHT + self._TOP_LABEL_HEIGHT
 
@@ -426,6 +479,8 @@ class WeeklyReviewBarChart(ft.Column):
                         color=lbl_color,
                         weight=lbl_weight,
                         text_align=ft.TextAlign.CENTER,
+                        max_lines=1,
+                        no_wrap=True,
                     ),
                     expand=True,
                 )
@@ -434,34 +489,80 @@ class WeeklyReviewBarChart(ft.Column):
         stack_layers: list[ft.Control] = []
         if show_cap_line:
             cap_bottom = (self._daily_review_limit / scale_max) * self._BAR_MAX_HEIGHT
+            cap_label_bottom = min(stage_height - 14, cap_bottom + 2)
             stack_layers.append(
                 ft.Container(
-                    left=0,
+                    left=left_balance,
                     right=0,
                     bottom=cap_bottom,
                     height=1,
                     bgcolor=colors["cap_line"],
                 )
             )
-            stack_layers.append(
-                ft.Container(
-                    right=0,
-                    bottom=min(stage_height - 14, cap_bottom + 2),
-                    content=ft.Text(
-                        f"Cap {self._daily_review_limit}",
-                        size=9,
-                        color=colors["warn"],
-                    ),
-                )
+            cap_text = ft.Text(
+                cap_label,
+                size=9,
+                color=colors["warn"],
+                max_lines=1,
+                no_wrap=True,
             )
+            if cap_tail > 0:
+                cap_label_box = ft.Container(
+                    right=0,
+                    bottom=cap_label_bottom,
+                    content=cap_text,
+                )
+            else:
+                right_collides = self._bar_reaches_cap_label(
+                    values[-1], scale_max, cap_label_bottom
+                )
+                left_collides = self._bar_reaches_cap_label(
+                    values[0], scale_max, cap_label_bottom
+                )
+                if not right_collides:
+                    cap_label_box = ft.Container(
+                        right=0,
+                        bottom=cap_label_bottom,
+                        content=cap_text,
+                    )
+                elif not left_collides:
+                    cap_label_box = ft.Container(
+                        left=0,
+                        bottom=cap_label_bottom,
+                        content=cap_text,
+                    )
+                else:
+                    cap_label_box = ft.Container(
+                        right=0,
+                        bottom=max(2.0, cap_bottom - 13.0),
+                        content=cap_text,
+                    )
+            stack_layers.append(cap_label_box)
 
         stack_layers.append(
             ft.Row(
                 controls=bar_columns,
                 spacing=0,
                 vertical_alignment=ft.CrossAxisAlignment.END,
-                width=plot_width,
+                width=bars_width,
+                left=left_balance,
+                bottom=0,
             )
+        )
+
+        label_row = ft.Row(
+            controls=label_cells,
+            spacing=0,
+            width=bars_width,
+        )
+        labels_layer: ft.Control = (
+            ft.Container(
+                content=label_row,
+                width=total_width,
+                padding=ft.Padding.only(left=left_balance, right=cap_tail),
+            )
+            if (left_balance > 0 or cap_tail > 0)
+            else label_row
         )
 
         self.plot_holder.content = ft.Container(
@@ -471,18 +572,14 @@ class WeeklyReviewBarChart(ft.Column):
                 controls=[
                     ft.Stack(
                         controls=stack_layers,
-                        width=plot_width,
+                        width=total_width,
                         height=stage_height,
                     ),
-                    ft.Row(
-                        controls=label_cells,
-                        spacing=0,
-                        width=plot_width,
-                    ),
+                    labels_layer,
                 ],
                 spacing=4,
                 tight=True,
-                width=plot_width,
+                width=total_width,
             ),
         )
 

@@ -205,10 +205,21 @@ class DailyReviewTile(ft.Card):
             return full_label
         if s.extra_available_count > 0:
             if (
-                s.reviewed_today == 0
+                s.reviewed_today < s.daily_review_limit
                 and s.extra_due_available == 0
                 and s.daily_new_limit == 0
             ):
+                if s.reviewed_today > 0:
+                    full_label = (
+                        f"New cards paused ({s.reviewed_today} done) · "
+                        f"{s.extra_new_available} new available"
+                    )
+                    if self._fits_single_line(full_label, body_width):
+                        return full_label
+                    compact_label = f"New cards paused ({s.reviewed_today} done)"
+                    if self._fits_single_line(compact_label, body_width):
+                        return compact_label
+                    return "New cards paused"
                 full_label = f"New cards paused · {s.extra_new_available} new available"
                 if not self._fits_single_line(full_label, body_width):
                     return "New cards paused"

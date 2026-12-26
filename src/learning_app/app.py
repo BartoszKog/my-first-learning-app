@@ -2,9 +2,18 @@ import flet as ft
 
 from learning_app.data.file_path_manager import FilePathManager
 from learning_app.data.repository import init_db
+from learning_app.ui.app_chrome import AppChrome
 from learning_app.ui.app_drawer import AppDrawer
-from learning_app.ui.page_functions import set_theme_from_bgcolor
+from learning_app.ui.app_session import AppSession
+from learning_app.ui.app_theme import AppTheme
+from learning_app.ui.keyboard_shortcuts import install_keyboard_shortcuts
+from learning_app.ui.layout_metrics import LayoutMetricsStore
+from learning_app.ui.learn_preferences import LearnPreferences
 from learning_app.ui.navigation import go_search, push_view
+from learning_app.ui.page_functions import set_theme_from_bgcolor
+from learning_app.ui.preferences import get_shared_preferences
+from learning_app.ui.review_preferences import ReviewPreferences
+from learning_app.ui.route_paths import CREATE_SET_ROUTE, IMPORT_EXPORT_ROUTE
 from learning_app.ui.router import (
     handle_page_resize,
     handle_route_change,
@@ -12,16 +21,7 @@ from learning_app.ui.router import (
     initialize_routes,
     is_current_route,
 )
-from learning_app.ui.layout_metrics import LayoutMetricsStore
-from learning_app.ui.app_chrome import AppChrome
-from learning_app.ui.app_theme import AppTheme
-from learning_app.ui.app_session import AppSession
-from learning_app.ui.keyboard_shortcuts import install_keyboard_shortcuts
-from learning_app.ui.learn_preferences import LearnPreferences
-from learning_app.ui.preferences import get_shared_preferences
-from learning_app.ui.review_preferences import ReviewPreferences
 from learning_app.ui.tts_preferences import TtsPreferences
-from learning_app.ui.route_paths import CREATE_SET_ROUTE, IMPORT_EXPORT_ROUTE
 from learning_app.utils.greetings import Greetings
 
 # dictionary with colors

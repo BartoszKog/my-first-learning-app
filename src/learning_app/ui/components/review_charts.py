@@ -70,21 +70,49 @@ def _scale_segment_heights(
     max_height: float,
     min_segment_height: float = 3.0,
 ) -> list[tuple[float, str]]:
-    """Convert non-zero segment counts into pixel heights bounded by ``max_height``."""
+    """Convert non-zero segment counts into pixel heights bounded by ``max_height``.
+
+    Preserves ``target_total_h`` by reclaiming pixels from taller segments when
+    small non-zero segments are lifted to ``min_segment_height``, keeping every
+    segment at or above the floor while preserving monotonicity and Cap bounds.
+    """
     non_zero = [(val, col) for val, col in segments if val > 0]
-    if not non_zero or scale_max <= 0:
+    if not non_zero or scale_max <= 0 or max_height <= 0:
         return []
+    count = len(non_zero)
+    effective_min = min(max(0.0, min_segment_height), max_height / count)
     total_val = sum(val for val, _ in non_zero)
     target_total_h = max(
-        min_segment_height * len(non_zero),
+        effective_min * count,
         min(max_height, (total_val / scale_max) * max_height),
     )
-    raw = [max(min_segment_height, (val / total_val) * target_total_h) for val, _ in non_zero]
-    raw_sum = sum(raw)
-    if raw_sum > max_height:
-        factor = max_height / raw_sum
-        raw = [h * factor for h in raw]
-    return [(h, col) for h, (_, col) in zip(raw, non_zero)]
+
+    heights = [0.0] * count
+    remaining = list(range(count))
+    remaining_h = target_total_h
+    while remaining:
+        remaining_val = sum(non_zero[idx][0] for idx in remaining)
+        if remaining_h <= effective_min * len(remaining) + 1e-12:
+            equal_share = remaining_h / len(remaining)
+            for idx in remaining:
+                heights[idx] = equal_share
+            break
+        under = [
+            idx
+            for idx in remaining
+            if (non_zero[idx][0] / remaining_val) * remaining_h < effective_min
+        ]
+        if not under:
+            for idx in remaining:
+                heights[idx] = (non_zero[idx][0] / remaining_val) * remaining_h
+            break
+        under_set = set(under)
+        for idx in under:
+            heights[idx] = effective_min
+        remaining_h -= effective_min * len(under)
+        remaining = [idx for idx in remaining if idx not in under_set]
+
+    return [(h, col) for h, (_, col) in zip(heights, non_zero)]
 
 
 def _safe_update(control: ft.Control) -> None:
@@ -432,6 +460,8 @@ class WeeklyReviewBarChart(ft.Column):
                 size=10,
                 color=count_color,
                 text_align=ft.TextAlign.CENTER,
+                max_lines=1,
+                no_wrap=True,
             )
 
             col = ft.Container(
@@ -782,6 +812,8 @@ class ActivityHeatmap(ft.Column):
     _DAY_LABEL_WIDTH = 24.0
     _GAP = 3.0
     _TARGET_CELL_SIZE = 16.0
+    _ESTIMATED_MONTH_LABEL_WIDTH = 24.0
+    _MIN_MONTH_LABEL_GAP = 4.0
 
     def __init__(self, days: tuple[HeatmapDay, ...] = (), *, width: float = 312):
         super().__init__()
@@ -886,27 +918,55 @@ class ActivityHeatmap(ft.Column):
         )
 
         # Month headers positioned on a Stack so 3-letter names never clip inside a 16px column
+        stack_width = min(grid_width, self._chart_width)
+        visible_first_day = visible_days[0].day if visible_days else grid_monday
         month_layers: list[ft.Control] = []
         last_month: int | None = None
         last_label_week = -3
+        last_label_right = -1e9
         col_step = cell_size + self._GAP
         for w in range(num_weeks):
-            week_mid = grid_monday + timedelta(days=w * 7 + 3)
-            show_label = (week_mid.month != last_month) and (w - last_label_week >= 2)
-            if week_mid.month != last_month:
-                last_month = week_mid.month
-            if show_label:
-                last_label_week = w
+            week_ref = max(
+                visible_first_day,
+                min(grid_monday + timedelta(days=w * 7 + 3), last_day),
+            )
+            if week_ref.month == last_month:
+                continue
+            last_month = week_ref.month
+            raw_left = self._DAY_LABEL_WIDTH + self._GAP + w * col_step
+            overflows_right = (raw_left + self._ESTIMATED_MONTH_LABEL_WIDTH) > stack_width
+            effective_left = (
+                (stack_width - self._ESTIMATED_MONTH_LABEL_WIDTH)
+                if overflows_right
+                else raw_left
+            )
+            if (w - last_label_week < 2) or (
+                effective_left < last_label_right + self._MIN_MONTH_LABEL_GAP
+            ):
+                continue
+            last_label_week = w
+            last_label_right = effective_left + self._ESTIMATED_MONTH_LABEL_WIDTH
+            label_text = ft.Text(
+                week_ref.strftime("%b"),
+                size=9,
+                color=colors["muted"],
+                max_lines=1,
+                no_wrap=True,
+            )
+            if overflows_right:
                 month_layers.append(
                     ft.Container(
-                        left=self._DAY_LABEL_WIDTH + self._GAP + w * col_step,
+                        right=0,
                         top=0,
-                        content=ft.Text(
-                            week_mid.strftime("%b"),
-                            size=9,
-                            color=colors["muted"],
-                            no_wrap=True,
-                        ),
+                        content=label_text,
+                    )
+                )
+            else:
+                month_layers.append(
+                    ft.Container(
+                        left=raw_left,
+                        top=0,
+                        content=label_text,
                     )
                 )
 
@@ -914,8 +974,9 @@ class ActivityHeatmap(ft.Column):
         grid_rows: list[ft.Control] = [
             ft.Stack(
                 controls=month_layers,
-                width=min(grid_width, self._chart_width),
+                width=stack_width,
                 height=13,
+                clip_behavior=ft.ClipBehavior.NONE,
             )
         ]
 
@@ -925,7 +986,13 @@ class ActivityHeatmap(ft.Column):
                     width=self._DAY_LABEL_WIDTH,
                     height=cell_size,
                     alignment=ft.Alignment.CENTER_LEFT,
-                    content=ft.Text(day_labels[row_idx], size=9, color=colors["muted"]),
+                    content=ft.Text(
+                        day_labels[row_idx],
+                        size=9,
+                        color=colors["muted"],
+                        max_lines=1,
+                        no_wrap=True,
+                    ),
                 )
             ]
             for w in range(num_weeks):
@@ -1102,6 +1169,10 @@ class ForecastBarChart(ft.Column):
     _BAR_MAX_HEIGHT = 82.0
     _TOP_LABEL_HEIGHT = 15.0
     _MAX_PLOT_WIDTH = 420.0
+    _MIN_SLOT_WIDTH_FOR_CAP_TAIL = 20.0
+    _CAP_LABEL_CHAR_PX = 5.4
+    _CAP_TAIL_PADDING_PX = 10.0
+    _CAP_LABEL_HEIGHT = 13.0
 
     def __init__(
         self,
@@ -1146,6 +1217,30 @@ class ForecastBarChart(ft.Column):
         self._rebuild()
         _safe_update(self)
 
+    def _resolve_cap_plot_layout(
+        self,
+        bar_count: int,
+        *,
+        show_cap_line: bool,
+        cap_label: str,
+    ) -> tuple[float, float, float]:
+        """Return ``(bars_width, left_balance, cap_tail)`` for the forecast plot area."""
+        base_width = min(self._chart_width, self._MAX_PLOT_WIDTH)
+        if not show_cap_line:
+            return base_width, 0.0, 0.0
+
+        cap_tail_needed = max(
+            36.0,
+            len(cap_label) * self._CAP_LABEL_CHAR_PX + self._CAP_TAIL_PADDING_PX,
+        )
+        min_bars_width = max(120.0, bar_count * self._MIN_SLOT_WIDTH_FOR_CAP_TAIL)
+        available_bars = self._chart_width - 2.0 * cap_tail_needed
+        if available_bars >= min_bars_width:
+            bars_width = min(self._MAX_PLOT_WIDTH, available_bars)
+            return bars_width, cap_tail_needed, cap_tail_needed
+
+        return base_width, 0.0, 0.0
+
     def _rebuild(self) -> None:
         colors = _palette()
         days = self._forecast
@@ -1166,13 +1261,21 @@ class ForecastBarChart(ft.Column):
         )
         scale_max = max(max_total, self._daily_review_limit if show_cap_line else 1, 1)
 
-        plot_width = min(self._chart_width, self._MAX_PLOT_WIDTH)
-        slot_w = plot_width / max(len(days), 1)
+        cap_label = f"Cap {self._daily_review_limit}"
+        bars_width, left_balance, cap_tail = self._resolve_cap_plot_layout(
+            len(days),
+            show_cap_line=show_cap_line,
+            cap_label=cap_label,
+        )
+        total_width = left_balance + bars_width + cap_tail
+        slot_w = bars_width / max(len(days), 1)
         bar_w = max(8.0, min(18.0, slot_w - 5.0))
+        label_font_size = 8 if slot_w < 20 else 9
         stage_h = self._BAR_MAX_HEIGHT + self._TOP_LABEL_HEIGHT
 
         bar_cols: list[ft.Control] = []
         x_labels: list[ft.Control] = []
+        bar_tops: list[float] = []
 
         for idx, item in enumerate(days):
             day_total = item.due_count + item.planned_new_count
@@ -1189,6 +1292,11 @@ class ForecastBarChart(ft.Column):
                 scale_max,
                 self._BAR_MAX_HEIGHT,
                 min_segment_height=4.0,
+            )
+            bar_tops.append(
+                (sum(seg_h for seg_h, _ in scaled) + self._TOP_LABEL_HEIGHT)
+                if scaled
+                else 3.0
             )
             segment_kinds = [
                 kind
@@ -1260,9 +1368,11 @@ class ForecastBarChart(ft.Column):
                         [
                             ft.Text(
                                 str(day_total) if day_total > 0 else "",
-                                size=9,
+                                size=label_font_size,
                                 color=colors["warn"] if over_cap else colors["muted"],
                                 text_align=ft.TextAlign.CENTER,
+                                max_lines=1,
+                                no_wrap=True,
                             ),
                             bar,
                         ],
@@ -1286,7 +1396,7 @@ class ForecastBarChart(ft.Column):
                 ft.Container(
                     content=ft.Text(
                         short_label,
-                        size=9,
+                        size=label_font_size,
                         color=colors["warn"] if over_cap else colors["muted"],
                         weight=(
                             ft.FontWeight.W_600
@@ -1294,6 +1404,8 @@ class ForecastBarChart(ft.Column):
                             else ft.FontWeight.NORMAL
                         ),
                         text_align=ft.TextAlign.CENTER,
+                        max_lines=1,
+                        no_wrap=True,
                     ),
                     expand=True,
                 )
@@ -1302,6 +1414,7 @@ class ForecastBarChart(ft.Column):
         stack_layers: list[ft.Control] = []
         if show_cap_line:
             cap_bottom = (self._daily_review_limit / scale_max) * self._BAR_MAX_HEIGHT
+            cap_label_bottom = min(stage_h - self._CAP_LABEL_HEIGHT, cap_bottom + 2.0)
             stack_layers.append(
                 ft.Container(
                     left=0,
@@ -1311,23 +1424,66 @@ class ForecastBarChart(ft.Column):
                     bgcolor=colors["cap_line"],
                 )
             )
-            stack_layers.append(
-                ft.Container(
-                    right=0,
-                    bottom=min(stage_h - 13, cap_bottom + 2),
-                    content=ft.Text(
-                        f"Cap {self._daily_review_limit}",
-                        size=9,
-                        color=colors["warn"],
-                    ),
-                )
+            cap_text = ft.Text(
+                cap_label,
+                size=9,
+                color=colors["warn"],
+                max_lines=1,
+                no_wrap=True,
             )
+            if cap_tail > 0:
+                cap_label_box = ft.Container(
+                    right=0,
+                    bottom=cap_label_bottom,
+                    content=cap_text,
+                )
+            else:
+                cap_label_w = max(32.0, len(cap_label) * self._CAP_LABEL_CHAR_PX + 4.0)
+                n_bars = len(bar_tops)
+                edge_slots = min(n_bars, max(1, math.ceil(cap_label_w / max(slot_w, 1.0))))
+
+                def _span_collides(start: int, end: int) -> bool:
+                    return any(bar_tops[i] > cap_label_bottom for i in range(start, end))
+
+                if not _span_collides(n_bars - edge_slots, n_bars):
+                    cap_label_box = ft.Container(
+                        right=0,
+                        bottom=cap_label_bottom,
+                        content=cap_text,
+                    )
+                elif not _span_collides(0, edge_slots):
+                    cap_label_box = ft.Container(
+                        left=0,
+                        bottom=cap_label_bottom,
+                        content=cap_text,
+                    )
+                else:
+                    interior_start: int | None = None
+                    for start in range(n_bars - edge_slots - 1, 0, -1):
+                        if not _span_collides(start, start + edge_slots):
+                            interior_start = start
+                            break
+                    if interior_start is not None:
+                        cap_label_box = ft.Container(
+                            left=interior_start * slot_w,
+                            bottom=cap_label_bottom,
+                            content=cap_text,
+                        )
+                    else:
+                        cap_label_box = ft.Container(
+                            right=0,
+                            bottom=max(2.0, cap_bottom - self._CAP_LABEL_HEIGHT),
+                            content=cap_text,
+                        )
+            stack_layers.append(cap_label_box)
         stack_layers.append(
             ft.Row(
                 controls=bar_cols,
                 spacing=0,
                 vertical_alignment=ft.CrossAxisAlignment.END,
-                width=plot_width,
+                width=bars_width,
+                left=left_balance,
+                bottom=0,
             )
         )
 
@@ -1351,18 +1507,29 @@ class ForecastBarChart(ft.Column):
         else:
             caption = f"No flashcards scheduled in the next {len(days)} days."
 
+        x_labels_row = ft.Row(controls=x_labels, spacing=0, width=bars_width)
+        labels_layer: ft.Control = (
+            ft.Container(
+                content=x_labels_row,
+                width=total_width,
+                padding=ft.Padding.only(left=left_balance, right=cap_tail),
+            )
+            if (left_balance > 0 or cap_tail > 0)
+            else x_labels_row
+        )
+
         body_controls: list[ft.Control] = [
             ft.Container(
                 width=self._chart_width,
                 alignment=ft.Alignment.CENTER,
                 content=ft.Column(
                     [
-                        ft.Stack(controls=stack_layers, width=plot_width, height=stage_h),
-                        ft.Row(controls=x_labels, spacing=0, width=plot_width),
+                        ft.Stack(controls=stack_layers, width=total_width, height=stage_h),
+                        labels_layer,
                     ],
                     spacing=4,
                     tight=True,
-                    width=plot_width,
+                    width=total_width,
                 ),
             ),
         ]

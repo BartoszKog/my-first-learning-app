@@ -100,6 +100,20 @@ def iter_active_view_controls(page: ft.Page) -> Iterator[ft.Control]:
                 stack.append(content)
 
 
+def control_in_active_view(control: ft.Control, page: ft.Page | None) -> bool:
+    """Return whether ``control`` belongs to ``page``'s active (topmost) view.
+
+    Returns ``True`` when ``page`` is ``None`` or has no routed ``views``
+    (e.g. standalone unit tests mounting a screen without ``ft.View``).
+    """
+    if page is None:
+        return True
+    views = getattr(page, "views", None)
+    if not views:
+        return True
+    return any(candidate is control for candidate in iter_active_view_controls(page))
+
+
 def find_routable_in_active_view(
     page: ft.Page,
     control_type: type | tuple[type, ...] | None = None,

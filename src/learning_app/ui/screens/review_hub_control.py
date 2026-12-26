@@ -64,10 +64,13 @@ def format_tomorrow_forecast(summary) -> tuple[str, bool]:
         elif summary.upcoming_new_total > summary.planned_new_tomorrow:
             msg += f" · {summary.upcoming_new_total} new queued"
         return msg, False
-    return (
-        f"Due tomorrow: {summary.due_tomorrow_total} / {summary.daily_review_limit} daily limit",
-        False,
-    )
+    msg = f"Due tomorrow: {summary.due_tomorrow_total} / {summary.daily_review_limit} daily limit"
+    if summary.daily_new_limit > 0 and summary.upcoming_new_total > 0:
+        if summary.due_tomorrow_total >= summary.daily_review_limit:
+            msg += " · new cards capped by daily limit"
+        else:
+            msg += f" · {summary.upcoming_new_total} new queued"
+    return msg, False
 
 
 class ReviewHubControl(RoutableScreenMixin, ft.Column):
@@ -326,16 +329,23 @@ class ReviewHubControl(RoutableScreenMixin, ft.Column):
             self.start_review_button.disabled = False
         elif summary.extra_available_count > 0:
             new_cards_paused = (
-                summary.reviewed_today == 0
+                summary.reviewed_today < summary.daily_review_limit
                 and summary.extra_due_available == 0
                 and summary.daily_new_limit == 0
             )
             if new_cards_paused:
                 self.summary_title.value = "New cards paused"
-                self.summary_subtitle.value = (
-                    f"Daily new cards limit is 0 · "
-                    f"{summary.extra_new_available} new available"
-                )
+                if summary.reviewed_today > 0:
+                    self.summary_subtitle.value = (
+                        f"{summary.reviewed_today} reviewed today · "
+                        f"Daily new cards limit is 0 · "
+                        f"{summary.extra_new_available} new available"
+                    )
+                else:
+                    self.summary_subtitle.value = (
+                        f"Daily new cards limit is 0 · "
+                        f"{summary.extra_new_available} new available"
+                    )
             else:
                 self.summary_title.value = "Daily goal reached"
                 extra_parts: list[str] = []

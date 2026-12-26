@@ -131,7 +131,12 @@ class ManagedReviewCard:
 
 @dataclass(frozen=True)
 class SetReviewStatus:
-    """Per-set summary for the ``/review/sets`` toggle screen."""
+    """Per-set summary for the ``/review/sets`` toggle screen.
+
+    ``enrolled_count`` counts all active reviewable cards in the set (both
+    non-excluded ``CardReview`` rows and pre-existing ``Known`` cards not yet
+    enrolled), matching the active totals on Hub, Stats, and Cards.
+    """
 
     set_id: str
     file_name: str
@@ -413,7 +418,8 @@ def get_review_dashboard_summary(
         for card in cards:
             review = reviews_by_card.get(card.id)
             if review is not None and review.excluded:
-                total_excluded += 1
+                if card.set_id in scoped_set_ids:
+                    total_excluded += 1
                 continue
             if review is not None:
                 if card.set_id in scoped_set_ids:
@@ -1287,6 +1293,7 @@ def list_sets_review_status(*, today: date | None = None) -> list[SetReviewStatu
                     elif review.due_date <= today_iso:
                         bucket["due"] += 1
             elif is_card_known(card):
+                bucket["enrolled"] += 1
                 bucket["new_known"] += 1
 
         statuses = [

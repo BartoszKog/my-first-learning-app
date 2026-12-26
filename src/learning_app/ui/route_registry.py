@@ -24,13 +24,19 @@ from learning_app.ui.route_paths import (
     HOME_ROUTE,
     IMPORT_EXPORT_ROUTE,
     INFO_ROUTE,
+    REVIEW_CARDS_ROUTE,
+    REVIEW_ROUTE,
+    REVIEW_SESSION_ROUTE,
+    REVIEW_SETS_ROUTE,
+    REVIEW_STATS_ROUTE,
     SET_EDIT_ROUTE,
     SET_LEARN_ROUTE,
-    SET_SETTINGS_ROUTE,
     SET_LEARN_SESSION_ROUTE,
+    SET_SETTINGS_ROUTE,
     SETTINGS_ROUTE,
 )
 from learning_app.ui.screens.info_control import InfoControl
+from learning_app.ui.screens.review_hub_control import ReviewHubControl
 from learning_app.ui.screens.settings_control import SettingsControl
 
 RouteBuildFactory = Callable[[ft.Page, dict[str, str]], list[ft.Control] | None]
@@ -110,6 +116,55 @@ def _build_home_controls(page: ft.Page, _params: dict[str, str]) -> list[ft.Cont
     body = TilesContainer(page)
     BodyRegistry.set_home(body)
     return [body]
+
+
+def _build_review_controls(page: ft.Page, _params: dict[str, str]) -> list[ft.Control]:
+    from learning_app.ui.layout_metrics import LayoutMetricsStore
+
+    width = LayoutMetricsStore.refresh(page).settings_width
+    return [ReviewHubControl(page, width=width)]
+
+
+def _build_review_sets_controls(page: ft.Page, _params: dict[str, str]) -> list[ft.Control]:
+    from learning_app.ui.screens.review_sets_control import ReviewSetsControl
+
+    return [ReviewSetsControl(page, width=_content_width(page))]
+
+
+def _build_review_cards_controls(page: ft.Page, _params: dict[str, str]) -> list[ft.Control]:
+    from learning_app.ui.screens.review_cards_control import ReviewCardsControl
+
+    return [ReviewCardsControl(page, width=_content_width(page))]
+
+
+def _build_review_stats_controls(page: ft.Page, _params: dict[str, str]) -> list[ft.Control]:
+    from learning_app.ui.screens.review_stats_control import ReviewStatsControl
+
+    return [ReviewStatsControl(page, width=_content_width(page))]
+
+
+def _build_review_session_controls(page: ft.Page, params: dict[str, str]) -> list[ft.Control] | None:
+    from learning_app.ui.screens.review_session_control import ReviewSessionControl
+
+    file_name = params.get("file") or None
+    if file_name and not _set_csv_exists(file_name):
+        return None
+    raw_extra = (params.get("extra") or "").strip().lower()
+    if raw_extra in {"due", "new", "all"}:
+        extra_mode: str | None = raw_extra
+    elif raw_extra in {"1", "true", "yes"}:
+        extra_mode = "all"
+    else:
+        extra_mode = None
+    return [
+        ReviewSessionControl(
+            page,
+            width=_content_width(page),
+            file_name=file_name,
+            ignore_daily_cap=(extra_mode is not None),
+            extra_mode=extra_mode,
+        )
+    ]
 
 
 def _build_import_export_controls(page: ft.Page, _params: dict[str, str]) -> list[ft.Control]:
@@ -235,6 +290,17 @@ ROUTE_REGISTRY: tuple[RouteDef, ...] = (
         drawer_icon="BOOK",
     ),
     RouteDef(
+        path=REVIEW_ROUTE,
+        kind=RouteKind.SHELL,
+        body_wrapper=BodyWrapperKind.BOTTOM_INSET_SHELL,
+        layout_kind=LayoutKind.SHELL,
+        chrome=SHELL_CHROME[REVIEW_ROUTE],
+        build_factory=_build_review_controls,
+        shell_layout_control=ReviewHubControl,
+        drawer_label="Daily reviews",
+        drawer_icon="STYLE",
+    ),
+    RouteDef(
         path=IMPORT_EXPORT_ROUTE,
         kind=RouteKind.SHELL,
         body_wrapper=BodyWrapperKind.SHELL,
@@ -314,6 +380,42 @@ ROUTE_REGISTRY: tuple[RouteDef, ...] = (
         chrome=None,
         build_factory=_build_learn_session_controls,
         vertical_alignment=ft.MainAxisAlignment.CENTER,
+        fallback_path=HOME_ROUTE,
+    ),
+    RouteDef(
+        path=REVIEW_SETS_ROUTE,
+        kind=RouteKind.DEEP,
+        body_wrapper=BodyWrapperKind.DEEP,
+        layout_kind=LayoutKind.DEEP_FORM,
+        chrome=None,
+        build_factory=_build_review_sets_controls,
+        fallback_path=REVIEW_ROUTE,
+    ),
+    RouteDef(
+        path=REVIEW_CARDS_ROUTE,
+        kind=RouteKind.DEEP,
+        body_wrapper=BodyWrapperKind.DEEP,
+        layout_kind=LayoutKind.DEEP_FORM,
+        chrome=None,
+        build_factory=_build_review_cards_controls,
+        fallback_path=REVIEW_ROUTE,
+    ),
+    RouteDef(
+        path=REVIEW_STATS_ROUTE,
+        kind=RouteKind.DEEP,
+        body_wrapper=BodyWrapperKind.DEEP,
+        layout_kind=LayoutKind.DEEP_FORM,
+        chrome=None,
+        build_factory=_build_review_stats_controls,
+        fallback_path=REVIEW_ROUTE,
+    ),
+    RouteDef(
+        path=REVIEW_SESSION_ROUTE,
+        kind=RouteKind.DEEP,
+        body_wrapper=BodyWrapperKind.DEEP,
+        layout_kind=LayoutKind.DEEP_FORM,
+        chrome=None,
+        build_factory=_build_review_session_controls,
         fallback_path=HOME_ROUTE,
     ),
 )

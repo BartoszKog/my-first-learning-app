@@ -122,8 +122,8 @@ screen factories return only their raw controls.
 | Wrapper | Helper | Typical routes |
 | --- | --- | --- |
 | `BodyWrapperKind.SHELL` | `build_shell_body` | Home, Import/Export |
-| `BodyWrapperKind.BOTTOM_INSET_SHELL` | `build_bottom_inset_shell_body` | Settings, Info |
-| `BodyWrapperKind.DEEP` | `build_deep_body` | Create, Edit, Learn |
+| `BodyWrapperKind.BOTTOM_INSET_SHELL` | `build_bottom_inset_shell_body` | Daily reviews, Settings, Info |
+| `BodyWrapperKind.DEEP` | `build_deep_body` | Create, Edit, Learn, Set settings, Review sub-screens |
 
 `SHELL` provides the normal expanding body area. `BOTTOM_INSET_SHELL` adds
 safe-area handling for Shell screens that have an AppBar but no bottom bar.

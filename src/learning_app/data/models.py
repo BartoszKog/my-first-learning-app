@@ -1,8 +1,11 @@
-"""SQLite tables for the local learning-set store.
+"""SQLite tables for the local learning-set and SRS review store.
 
-The shape is the v1 schema: four tables, UUID text keys, nullable
-overrides on the set, and ``checks`` on both the card and the visit. There is
-no user and no API model. A later server can reuse these tables.
+The schema defines six tables with UUID text keys, nullable per-set overrides
+and an ``include_in_reviews`` flag on ``learning_set``, ``checks`` and
+scheduling metadata on ``card``, visit counters on ``set_opened``, CSV
+migration markers on ``migrated_csv_file``, and decoupled SM-2 flashcard
+state/history on ``card_review`` and ``review_log``. There is no user and no
+API model; a later server can reuse these tables.
 """
 
 from __future__ import annotations
@@ -46,6 +49,9 @@ class LearningSet(SQLModel, table=True):
     # ``"off"``, ``"after_check"``, or ``"hint"``. Definitions sets only.
     example_mode: str | None = None
     practice_step: int = 0
+    # Set-level flag (not an app-settings override) controlling whether cards
+    # from this set appear in daily SRS reviews.
+    include_in_reviews: bool = True
 
 
 class Card(SQLModel, table=True):
@@ -110,3 +116,47 @@ class MigratedCsvFile(SQLModel, table=True):
     __tablename__ = "migrated_csv_file"
 
     file_name: str = Field(primary_key=True)
+
+
+class CardReview(SQLModel, table=True):
+    """Spaced-repetition (SM-2) schedule for a single card, decoupled from learning stats."""
+
+    __tablename__ = "card_review"
+
+    card_id: str = Field(
+        sa_column=Column(
+            String,
+            ForeignKey("card.id", ondelete="CASCADE"),
+            primary_key=True,
+        )
+    )
+    due_date: str = Field(index=True)
+    interval_days: int = 0
+    ease_factor: float = 2.5
+    repetitions: int = 0
+    lapses: int = 0
+    last_reviewed_at: datetime | None = None
+    enrolled_at: datetime
+    excluded: bool = False
+
+
+class ReviewLog(SQLModel, table=True):
+    """Audit log of individual SRS review grades used for daily caps and history."""
+
+    __tablename__ = "review_log"
+
+    id: str = Field(default_factory=new_id, primary_key=True)
+    card_id: str = Field(
+        sa_column=Column(
+            String,
+            ForeignKey("card.id", ondelete="CASCADE"),
+            nullable=False,
+            index=True,
+        )
+    )
+    rating: int
+    reviewed_date: str = Field(index=True)
+    reviewed_at: datetime
+    is_new_enrollment: bool = False
+    interval_before: int = 0
+    interval_after: int = 0

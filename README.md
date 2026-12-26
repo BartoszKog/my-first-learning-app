@@ -49,8 +49,8 @@ This application was designed with effective vocabulary and definition learning 
 
 - ✅ Import your own study sets
 - ✅ Add built-in demo sets from Settings
-- ✅ Track your progress
-- ✅ Intelligently schedule repetitions
+- ✅ Track your progress and review streaks
+- ✅ Intelligently schedule learning rounds and daily SM-2 flashcard reviews
 - ✅ Export data and statistics
 - ✅ Definition cards can include an example sentence
 
@@ -106,6 +106,15 @@ State codes (e.g., 0/0/0) represent the following word attributes:
 - First digit: whether the word was answered correctly in the last attempt (0 - no, 1 - yes)
 - Second digit: whether the word has at least two consecutive correct answers (0 - no, 1 - yes)
 - Third digit: whether the word is on the 3-streak learning path after a mistake (0 - no, 1 - yes)
+
+### 🔁 Daily SRS Flashcard Reviews
+
+Once a card becomes **Known** (`1/1/0`), it automatically enters **Daily reviews** (accessible from the pinned Home card or the navigation drawer) starting the next study day:
+
+- **SM-2 spaced repetition:** Reveal the flashcard and rate recall with **Again**, **Hard**, **Good**, or **Easy** (desktop shortcuts: `Space` / `Ctrl+Enter` to reveal, `1`–`4` to grade, `Ctrl+Z` to undo, `Ctrl+S` to pronounce definitions).
+- **Daily limits & extra study:** Configure daily new-card and total-review caps in **Settings** (`Daily reviews`), and use **Review more** when you want to continue past today's cap.
+- **Set & card management:** Toggle which sets participate in daily reviews, exclude or restore individual cards, and keep SRS schedules intact even if you edit card text or reset a set's learning progress.
+- **Progress charts:** Track streaks, 7-day activity, card maturity (New / Young / Mature), consistency heatmap, 30-day retention, and a 14-day workload forecast.
 
 ## 📊 File Formats
 

@@ -9,14 +9,17 @@ from learning_app.ui.keyboard_shortcuts import (
     is_ctrl_enter,
     is_ctrl_s,
     is_ctrl_shift_enter,
+    is_ctrl_z,
     pop_ctrl_b_action,
     pop_ctrl_enter_action,
     pop_ctrl_s_action,
     pop_ctrl_shift_enter_action,
+    pop_ctrl_z_action,
     push_ctrl_b_action,
     push_ctrl_enter_action,
     push_ctrl_s_action,
     push_ctrl_shift_enter_action,
+    push_ctrl_z_action,
     reset_ctrl_enter_actions_for_tests,
 )
 
@@ -227,6 +230,78 @@ def test_ctrl_s_dispatches_topmost_action():
     pop_ctrl_s_action(page, speak)
     page.on_keyboard_event(_event(ctrl=True, key="S"))
     assert calls == ["speak"]
+    reset_ctrl_enter_actions_for_tests()
+
+
+def test_is_ctrl_z_accepts_ctrl_or_meta_and_ignores_altgr():
+    assert is_ctrl_z(_event(ctrl=True, key="Z"))
+    assert is_ctrl_z(_event(meta=True, key="z"))
+    assert not is_ctrl_z(_event(key="Z"))
+    assert not is_ctrl_z(_event(ctrl=True, key="A"))
+    # Ctrl+Shift+Z / Meta+Shift+Z (Redo) must not trigger Undo.
+    assert not is_ctrl_z(_event(ctrl=True, shift=True, key="Z"))
+    assert not is_ctrl_z(_event(meta=True, shift=True, key="z"))
+    # AltGr+Z (Polish ż) reports as Ctrl+Alt+Z on Windows — must not trigger Undo.
+    assert not is_ctrl_z(_event(ctrl=True, alt=True, key="Z"))
+    assert not is_ctrl_z(_event(ctrl=True, alt=True, key="z"))
+
+
+def test_ctrl_z_dispatches_topmost_action():
+    reset_ctrl_enter_actions_for_tests()
+    page = _fake_page()
+    calls = []
+
+    def undo(e):
+        calls.append("undo")
+
+    push_ctrl_z_action(page, undo)
+    page.on_keyboard_event(_event(ctrl=True, alt=True, key="Z"))
+    page.on_keyboard_event(_event(ctrl=True, shift=True, key="Z"))
+    assert calls == []
+    page.on_keyboard_event(_event(ctrl=True, key="Z"))
+    assert calls == ["undo"]
+    pop_ctrl_z_action(page, undo)
+    page.on_keyboard_event(_event(ctrl=True, key="Z"))
+    assert calls == ["undo"]
+    reset_ctrl_enter_actions_for_tests()
+
+
+def test_owner_scoped_shortcuts_skip_handlers_in_background_views():
+    import flet as ft
+
+    from learning_app.ui.keyboard_shortcuts import pop_key_action, push_key_action
+
+    reset_ctrl_enter_actions_for_tests()
+    bottom_control = ft.Column()
+    top_control = ft.Column()
+    bottom_view = ft.View(route="/review/session", controls=[bottom_control])
+    top_view = ft.View(route="/review/cards", controls=[top_control])
+    page = SimpleNamespace(on_keyboard_event=None, views=[bottom_view, top_view])
+
+    calls: list[str] = []
+
+    def bg_undo(_e):
+        calls.append("bg_undo")
+
+    def bg_key(_e):
+        calls.append("bg_key")
+
+    push_ctrl_z_action(page, bg_undo, owner=bottom_control)
+    push_key_action(page, bg_key, owner=bottom_control)
+
+    # Hidden underneath top_view -> neither handler should fire.
+    page.on_keyboard_event(_event(ctrl=True, key="Z", page=page))
+    page.on_keyboard_event(_event(key=" ", page=page))
+    assert calls == []
+
+    # Pop top_view so bottom_view is active again -> handlers resume firing.
+    page.views.pop()
+    page.on_keyboard_event(_event(ctrl=True, key="Z", page=page))
+    page.on_keyboard_event(_event(key=" ", page=page))
+    assert calls == ["bg_undo", "bg_key"]
+
+    pop_ctrl_z_action(page, bg_undo)
+    pop_key_action(page, bg_key)
     reset_ctrl_enter_actions_for_tests()
 
 

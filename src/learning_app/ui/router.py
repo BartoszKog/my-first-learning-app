@@ -3,32 +3,41 @@
 import flet as ft
 
 from learning_app.ui.app_chrome import AppChrome
+from learning_app.ui.app_theme import AppTheme
 from learning_app.ui.body_registry import BodyRegistry
 from learning_app.ui.chrome_config import SHELL_CHROME
+from learning_app.ui.components.word_definition_field import WordDefinitionField
+from learning_app.ui.components.word_fields import WordFields
 from learning_app.ui.layout_host import (
     build_bottom_inset_shell_body,
     build_deep_body,
     build_shell_body,
     sync_body_column_width,
 )
-from learning_app.ui.app_theme import AppTheme
 from learning_app.ui.layout_metrics import LayoutMetrics, LayoutMetricsStore
-from learning_app.ui.route_url import route_params, route_path, routes_match
-from learning_app.ui.route_paths import HOME_ROUTE, IMPORT_EXPORT_ROUTE, SET_EDIT_ROUTE, SET_LEARN_ROUTE
+from learning_app.ui.routable_screen import (
+    call_apply_layout,
+    find_routable_in_active_view,
+)
+from learning_app.ui.route_paths import (
+    HOME_ROUTE,
+    IMPORT_EXPORT_ROUTE,
+    REVIEW_ROUTE,
+    SET_EDIT_ROUTE,
+    SET_LEARN_ROUTE,
+)
 from learning_app.ui.route_registry import (
-    BodyWrapperKind,
     DEEP_ROUTES,
     DRAWER_ROUTES,
     KNOWN_ROUTES,
-    LayoutKind,
     ROUTE_TO_DRAWER_INDEX,
+    BodyWrapperKind,
+    LayoutKind,
     RouteDef,
     RouteKind,
     get_route,
 )
-from learning_app.ui.routable_screen import call_apply_layout, find_routable_in_active_view
-from learning_app.ui.components.word_definition_field import WordDefinitionField
-from learning_app.ui.components.word_fields import WordFields
+from learning_app.ui.route_url import route_params, route_path, routes_match
 from learning_app.utils.greetings import Greetings
 
 
@@ -142,6 +151,7 @@ def _restore_active_view_state(page: ft.Page, full_route: str):
     _update_drawer_selection(full_route)
     _sync_chrome_for_route(full_route, page)
     _refresh_learn_menu_view(page, full_route)
+    _refresh_review_hub_view(page, full_route)
     _refresh_home_tiles(full_route)
     _apply_layout_for_route(page, route_path(full_route))
 
@@ -207,6 +217,17 @@ def _refresh_home_tiles(full_route: str):
     if route_path(full_route) != HOME_ROUTE or not BodyRegistry.has_home():
         return
     BodyRegistry.get_home().refresh_content()
+
+
+def _refresh_review_hub_view(page: ft.Page, full_route: str):
+    if route_path(full_route) != REVIEW_ROUTE or not page.views:
+        return
+    from learning_app.ui.screens.review_hub_control import ReviewHubControl
+
+    control = find_routable_in_active_view(page, control_type=ReviewHubControl)
+    if control is None:
+        return
+    control.refresh_content()
 
 
 def _detach_shared_chrome_from_views(page: ft.Page):
@@ -643,7 +664,10 @@ async def handle_view_pop(e: ft.ViewPopEvent):
     Args:
         e: View-pop event containing the affected page.
     """
-    from learning_app.ui.inplace_search import close_inplace_search, is_inplace_search_active
+    from learning_app.ui.inplace_search import (
+        close_inplace_search,
+        is_inplace_search_active,
+    )
 
     page = e.page
 

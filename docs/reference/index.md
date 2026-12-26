@@ -38,16 +38,19 @@ to confirm types, parameters, and return values.
 | [App theme](app_theme.md) | `ui/app_theme.py` | Theme mode and preference-backed page bgcolor. | Applying or persisting content background / mode. | [State and persistence](../guides/state-and-persistence.md#theming), [Startup](../architecture/startup.md) |
 | [TTS preferences](tts_preferences.md) | `ui/tts_preferences.py` | App-default TTS language, auto-speak, and speaker flags. | Applying or persisting pronunciation defaults. | [State and persistence](../guides/state-and-persistence.md#text-to-speech), [Startup](../architecture/startup.md) |
 | [Learn preferences](learn_preferences.md) | `ui/learn_preferences.py` | App-default retry flag and practice-queue sizes. | Applying or persisting learn-session defaults. | [State and persistence](../guides/state-and-persistence.md#learning), [Startup](../architecture/startup.md) |
+| [Review preferences](review_preferences.md) | `ui/review_preferences.py` | Daily SRS new-card and review-card limits. | Applying or persisting daily review limits. | [State and persistence](../guides/state-and-persistence.md#daily-reviews), [Daily SRS reviews](../concepts/daily-reviews.md#daily-queue) |
 
 ## Data & learning
 
 | Module | Source | Purpose | Use when | Related docs |
 | --- | --- | --- | --- | --- |
 | [File path manager](file_path_manager.md) | `data/file_path_manager.py` | Storage roots, `learning.sqlite`, `csv_files/`, and `tts_cache/`. | Resolving where the database, leftover CSVs, and TTS files live. | [Data and storage](../architecture/data-and-storage.md) |
-| [Models](models.md) | `data/models.py` | `LearningSet`, `Card`, `SetOpened`, `MigratedCsvFile`. | Reading the SQLite table shape. | [Data and storage](../architecture/data-and-storage.md) |
+| [Models](models.md) | `data/models.py` | `LearningSet`, `Card`, `SetOpened`, `MigratedCsvFile`, `CardReview`, `ReviewLog`. | Reading the SQLite table shape. | [Data and storage](../architecture/data-and-storage.md) |
 | [Repository](repository.md) | `data/repository.py` | Engine, CRUD, visits, export bytes, startup CSV copy. | Tracing a write that `app_data` delegates. | [Data and storage](../architecture/data-and-storage.md) |
 | [App data](app_data.md) | `data/app_data.py` | Public catalog API, load/save, empty sets, `AppData`. | Creating, listing, or learning a set. | [Data and storage](../architecture/data-and-storage.md), [Learning algorithm](../concepts/learning-algorithm.md) |
 | [Set settings](set_settings.md) | `data/set_settings.py` | Per-set learning and TTS overrides on the set row. | Reading or storing one set's language, speakers, retry, or queue size. | [Per-set settings](../architecture/data-and-storage.md#per-set-settings) |
+| [SRS scheduler](srs.md) | `data/srs.py` | Pure SM-2 scheduling math, study-day rollover, interval previews. | Changing interval rules, overdue scaling, fuzzing, or button labels. | [Daily SRS reviews](../concepts/daily-reviews.md#sm-2-scheduling) |
+| [Review service](review_service.md) | `data/review_service.py` | SRS enrollment, daily queue, grading, undo, exclusions, and progress stats. | Reading or writing daily flashcard reviews or stats charts. | [Daily SRS reviews](../concepts/daily-reviews.md), [Data and storage](../architecture/data-and-storage.md) |
 | [Constants](constants.md) | `data/constants.py` | Column enums, `checks`, `card_id`, `MAX_ROWS`, import messages. | Matching CSV schemas or import error text. | [Data and storage](../architecture/data-and-storage.md), [Import and export](../guides/import-export.md) |
 | [CSV processor](csv_processor.md) | `data/csv_processor.py` | Validate an import and save it into the database. | Importing a set. Leftover `files.csv` repair stays here too. | [Import and export](../guides/import-export.md) |
 | [Answer diff](answer_diff.md) | `data/answer_diff.py` | Wrong, missing, and matching letter runs of a typed answer. | Changing the marks shown under a field after a wrong Check. | [UI components](../concepts/ui-components.md) |
@@ -63,10 +66,11 @@ to confirm types, parameters, and return values.
 5. [Routable screens](routable_screen.md), [Layout metrics](layout_metrics.md), and [Layout host](layout_host.md) — responsive behavior.
 6. [Chrome configuration](chrome_config.md) and [App chrome](app_chrome.md) — declarative Shell chrome vs live control registry ([App drawer](app_drawer.md) when changing drawer navigation).
 7. [File path manager](file_path_manager.md), [Models](models.md), [App data](app_data.md), and [Set settings](set_settings.md) — where sets live and how one set overrides app defaults; read [Learning algorithm](../concepts/learning-algorithm.md) with `AppData`. [Repository](repository.md) is the layer underneath.
-8. [CSV processor](csv_processor.md) and [Demo sets](demo_sets.md) — CSV import and bundled sample install.
-9. [TTS](tts.md) — pronunciation cache and providers; [TTS preferences](tts_preferences.md) for the app language and auto-speak, [Set settings](set_settings.md) when a set stores its own.
-10. [Preferences](preferences.md), [App theme](app_theme.md), and [Learn preferences](learn_preferences.md) — durable settings, content background, and learn-queue retry.
-11. [Router](router.md) — only when you change startup wiring or trace a route event.
+8. [SRS scheduler](srs.md) and [Review service](review_service.md) — daily spaced-repetition math, queues, undo, and stats; read [Daily SRS reviews](../concepts/daily-reviews.md) alongside them.
+9. [CSV processor](csv_processor.md) and [Demo sets](demo_sets.md) — CSV import and bundled sample install.
+10. [TTS](tts.md) — pronunciation cache and providers; [TTS preferences](tts_preferences.md) for the app language and auto-speak, [Set settings](set_settings.md) when a set stores its own.
+11. [Preferences](preferences.md), [App theme](app_theme.md), [Learn preferences](learn_preferences.md), and [Review preferences](review_preferences.md) — durable settings, content background, learn-queue defaults, and daily SRS limits.
+12. [Router](router.md) — only when you change startup wiring or trace a route event.
 
 Private `_build_*` factories and internal layout dispatchers are hidden from
 these pages. They remain in source for router maintainers.

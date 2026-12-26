@@ -4,6 +4,10 @@ import flet as ft
 
 from learning_app.data.app_data import get_kind_of_file_and_validate
 from learning_app.data.constants import FilesColumns
+from learning_app.data.review_service import (
+    get_learning_set_include_in_reviews,
+    set_learning_set_include_in_reviews,
+)
 from learning_app.data.set_settings import (
     catalog_title,
     clear_set_overrides,
@@ -267,11 +271,37 @@ class SetSettingsMenu(RoutableScreenMixin, ft.Column):
             inner,
             disabled=use_app,
         )
+        self.review_heading = self._section_heading("Daily reviews", inner)
+        self.include_in_reviews_switch = self._switch(
+            " Include in daily reviews",
+            get_learning_set_include_in_reviews(file_name),
+            disabled=False,
+            on_change=self.on_include_in_reviews_change,
+        )
+        self.include_in_reviews_row = self._switch_row(self.include_in_reviews_switch)
+        self.include_in_reviews_description = ft.Text(
+            "When enabled, Known cards from this set appear in your daily "
+            "flashcard reviews. Independent of \"Use app settings\".",
+            size=14,
+            width=inner,
+        )
+        self.review_card = self._section_card(
+            [
+                self.review_heading,
+                self.include_in_reviews_row,
+                self.include_in_reviews_description,
+            ],
+            width,
+            inner,
+            disabled=False,
+        )
         self._apply_setting_borders(use_app)
 
         self.controls = [
             self.top_bar,
             ft.Container(height=16),
+            self.review_card,
+            ft.Container(height=12),
             self.source_card,
             ft.Container(height=12),
             self.tts_card,
@@ -334,10 +364,13 @@ class SetSettingsMenu(RoutableScreenMixin, ft.Column):
         self._form_width = metrics.form_width
         inner = self._inner_width(metrics.form_width)
         self.top_bar.width = metrics.form_width
-        for card in (self.source_card, self.tts_card, self.learning_card):
+        for card in (self.review_card, self.source_card, self.tts_card, self.learning_card):
             card.width = metrics.form_width
             card.content.width = inner
         for control in (
+            self.review_heading,
+            self.include_in_reviews_row,
+            self.include_in_reviews_description,
             self.source_heading,
             self.tts_heading,
             self.learning_heading,
@@ -377,6 +410,12 @@ class SetSettingsMenu(RoutableScreenMixin, ft.Column):
         else:
             enable_set_overrides(self.file_name)
         self._sync_from_catalog()
+
+    def on_include_in_reviews_change(self, e):
+        enabled = bool(e.control.value)
+        set_learning_set_include_in_reviews(self.file_name, enabled)
+        self.include_in_reviews_switch.value = enabled
+        self.update_if_mounted()
 
     def on_language_select(self, e):
         if self.use_app_settings_switch.value:

@@ -159,6 +159,8 @@ def test_settings_includes_tts_section(restore_tts_preferences):
         screen.tts_section,
         screen.learning_section_divider,
         screen.learning_section,
+        screen.review_section_divider,
+        screen.review_section,
         screen.demo_section_divider,
         screen.demo_section,
         screen.controls[-1],

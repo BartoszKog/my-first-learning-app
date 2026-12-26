@@ -39,7 +39,8 @@ inside it.
 
 Call `FilePathManager.initialize()` and then `init_db()` once at startup
 (already done in `app.py`). `initialize()` creates `csv_files/`. `init_db()`
-creates the four tables and copies catalogued CSVs that are not yet listed in
+creates the six tables, runs automatic `ALTER TABLE` migrations for older
+databases, and copies catalogued CSVs that are not yet listed in
 `migrated_csv_file`. When `FLET_APP_STORAGE_DATA` is unset, the CSV directory
 falls back to the process current working directory and the database file is
 `learning.sqlite` in that directory's parent (or in the CSV directory when it
@@ -50,26 +51,33 @@ See the [File path manager API](../reference/file_path_manager.md) and the
 
 ## Tables
 
-Models are in `data/models.py`. Primary keys are UUID text. Card and visit
-rows use `ON DELETE CASCADE` from `learning_set`. SQLite foreign keys are
-turned on for every connection.
+Models are in `data/models.py`. Primary keys are UUID text (except
+`card_review`, which uses `card_id` directly). Card and visit rows use
+`ON DELETE CASCADE` from `learning_set`, and `card_review` / `review_log` rows
+use `ON DELETE CASCADE` from `card`. SQLite foreign keys are turned on for
+every connection.
 
 | Table | Role |
 | --- | --- |
-| `learning_set` | One set: kind, title, subtitle, timestamps, override columns, and the basename screens still pass around |
+| `learning_set` | One set: kind, title, subtitle, timestamps, override columns, `include_in_reviews`, and the basename screens still pass around |
 | `card` | One word-formation row or one definition pair, ordered by `position` |
 | `set_opened` | One entry into that set's learn screen, plus the grades given during the visit |
 | `migrated_csv_file` | Basename of a CSV already copied in. Deleting the set does not delete this row |
+| `card_review` | Decoupled SM-2 spaced-repetition schedule for one card (`due_date`, interval, ease factor, reps, lapses, `excluded`) |
+| `review_log` | Audit log of individual SRS review grades used for daily caps, streaks, retention, and charts |
 
-`migrated_csv_file` has no foreign key. The open visit id is a process dictionary, not a fifth table.
+`migrated_csv_file` has no foreign key. The open visit id is a process dictionary, not a table.
 
 ```mermaid
 erDiagram
     learning_set ||--o{ card : "ON DELETE CASCADE"
     learning_set ||--o{ set_opened : "ON DELETE CASCADE"
+    card ||--o| card_review : "ON DELETE CASCADE"
+    card ||--o{ review_log : "ON DELETE CASCADE"
     learning_set {
         string id PK
         string source_file_name UK "nullable"
+        bool include_in_reviews
     }
     card {
         string id PK
@@ -82,6 +90,16 @@ erDiagram
     }
     migrated_csv_file {
         string file_name PK
+    }
+    card_review {
+        string card_id PK,FK
+        string due_date
+        bool excluded
+    }
+    review_log {
+        string id PK
+        string card_id FK
+        string reviewed_date
     }
 ```
 
@@ -97,6 +115,7 @@ erDiagram
 | `use_count` | Balance copied from the old catalog. Opening the learn screen does **not** increment this column |
 | `source_file_name` | Basename (`Animals_words.csv`). Unique. This is how routes, tiles, and helpers find the row. `NULL` only if a row is created with no name |
 | `practice_step` | Monotonic counter of graded Checks in this set, used by queue cooldowns; reset to `0` by `set_default_progress` |
+| `include_in_reviews` | Set-level boolean (default `True`, not an app-settings override) controlling whether Known cards from this set appear in daily SRS reviews |
 | nine override columns | See [Per-set settings](#per-set-settings). `NULL` inherits the app setting |
 
 The tile **use count** is `use_count` plus the number of `set_opened` rows.
@@ -127,8 +146,11 @@ without that column still validates as a file that has statistics.
 `last_checked_step`, `last_checked_at`) travel on the DataFrame during a learn
 session and are omitted from exported CSVs.
 
-A graded Check updates that one card by id and advances `learning_set.practice_step`
-in the same transaction. It does not rewrite the whole frame.
+A graded Check updates that one card by id, advances `learning_set.practice_step`,
+and calls `enroll_card_if_known()` in the same transaction so a card reaching
+`Known` (`1/1/0`) for the first time enters daily SRS reviews starting tomorrow.
+`EditSetMenu` preserves `card_id` when a card is edited so its `card_review`
+schedule and `review_log` history survive content edits.
 
 ### `set_opened`
 
@@ -144,7 +166,8 @@ on the card and, when a visit is open, on that visit. A correct first Check
 also increments the visit's `correct_answers`. Deferred retries in the same
 session, Next, and a draw without Check do not write. `set_default_progress`
 zeros card statistics, scheduling columns, and `practice_step`, and leaves
-visit rows alone. Old `use_count` values are not turned into visit rows.
+visit rows and `card_review` schedules alone. Old `use_count` values are not
+turned into visit rows.
 
 Killing the app keeps counters that were already flushed. The next open is a
 new visit.
@@ -156,6 +179,18 @@ copied set. Import, export, and demo install do not fill this table. A deleted
 set therefore does not come back from a leftover CSV on the next start.
 `delate_set` still deletes that one set's CSV when the file is present, unless
 `file_not_exist` is set. Startup does not bulk-delete `csv_files/`.
+
+### `card_review` and `review_log`
+
+`card_review` stores one SM-2 scheduling row per enrolled card (`card_id` PK/FK
+to `card.id` with `ON DELETE CASCADE`, `due_date`, `interval_days`,
+`ease_factor`, `repetitions`, `lapses`, `last_reviewed_at`, `enrolled_at`,
+`excluded`). `review_log` appends one row per graded review (`rating`,
+`reviewed_date`, `reviewed_at`, `is_new_enrollment`, `interval_before`,
+`interval_after`) to enforce daily caps, support single-step undo, and power
+streaks, retention, and forecast charts. Both tables are accessed through
+`data/review_service.py` — see
+[Daily SRS reviews](../concepts/daily-reviews.md).
 
 ## Per-set settings {#per-set-settings}
 
@@ -366,11 +401,13 @@ See the [Demo sets API](../reference/demo_sets.md).
 | Module | Responsibility |
 | --- | --- |
 | `data/file_path_manager.py` | Storage roots, `learning.sqlite`, CSV paths, and `tts_cache/` |
-| `data/models.py` | `LearningSet`, `Card`, `SetOpened`, `MigratedCsvFile` |
+| `data/models.py` | `LearningSet`, `Card`, `SetOpened`, `MigratedCsvFile`, `CardReview`, `ReviewLog` |
 | `data/repository.py` | Engine, sessions, CRUD, visits, export bytes, startup CSV copy |
 | `data/constants.py` | Schema enums, `checks` / `card_id` names, `MAX_ROWS`, import messages |
 | `data/app_data.py` | Public catalog and load/save API, empty sets, `AppData` |
 | `data/set_settings.py` | Effective overrides and writes onto `learning_set` |
+| `data/srs.py` | Pure SM-2 scheduler, study-day rollover, interval previews |
+| `data/review_service.py` | SRS enrollment, daily queue, grading, undo, exclusions, and progress stats |
 | `data/csv_processor.py` | Import validation and save into the database; leftover `files.csv` repair |
 | `data/demo_sets.py` | Bundled demo registry, reserved names, install into the database |
 | `tts/` | Pronunciation cache, gTTS provider, and GC from database phrases |
@@ -379,10 +416,13 @@ See the [Demo sets API](../reference/demo_sets.md).
 
 - [Architecture overview](index.md)
 - [Learning algorithm](../concepts/learning-algorithm.md)
+- [Daily SRS reviews](../concepts/daily-reviews.md)
 - [Import and export](../guides/import-export.md)
 - [State and persistence](../guides/state-and-persistence.md)
 - [Models API](../reference/models.md)
 - [Repository API](../reference/repository.md)
+- [SRS scheduler API](../reference/srs.md)
+- [Review service API](../reference/review_service.md)
 - [File path manager API](../reference/file_path_manager.md)
 - [App data API](../reference/app_data.md)
 - [Constants API](../reference/constants.md)

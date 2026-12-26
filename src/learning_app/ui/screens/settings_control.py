@@ -1,17 +1,24 @@
 from dataclasses import dataclass
 
 import flet as ft
+from pandas.errors import EmptyDataError, ParserError
+from sqlalchemy.exc import SQLAlchemyError
 
 from learning_app.data.demo_sets import install_demo_sets
+from learning_app.ui.app_theme import AppTheme
 from learning_app.ui.body_registry import BodyRegistry
 from learning_app.ui.layout_host import control_is_on_page
 from learning_app.ui.layout_metrics import LayoutMetrics
-from learning_app.ui.app_theme import AppTheme
+from learning_app.ui.learn_preferences import EXAMPLE_MODE_OPTIONS, LearnPreferences
 from learning_app.ui.page_functions import create_alert_dialog
 from learning_app.ui.preferences import get_shared_preferences
-from learning_app.ui.learn_preferences import EXAMPLE_MODE_OPTIONS, LearnPreferences
+from learning_app.ui.review_preferences import ReviewPreferences
 from learning_app.ui.routable_screen import RoutableScreenMixin
-from learning_app.ui.tts_preferences import DEFAULT_LANGUAGE, TTS_LANGUAGES, TtsPreferences
+from learning_app.ui.tts_preferences import (
+    DEFAULT_LANGUAGE,
+    TTS_LANGUAGES,
+    TtsPreferences,
+)
 
 _PREVIEW_LABEL_COLOR = ft.Colors.BLUE_GREY_500
 # Same outline as word-list "To learn" cards — visible on dark backgrounds.
@@ -137,19 +144,19 @@ class BackgroundShadeSlider(ft.Column):
     the active mode's slider and color keys.
     """
 
-    DARK_THEME_COLORS = [
+    DARK_THEME_COLORS = (
         "#000000",   # 1 — AMOLED
         "#0F0F0F",   # 2
         "#171717",   # 3
         "#1F1F1F",   # 4
-    ]
+    )
 
-    LIGHT_THEME_COLORS = [
+    LIGHT_THEME_COLORS = (
         ft.Colors.WHITE,
         ft.Colors.SURFACE,
         ft.Colors.BLUE_GREY_50,
         ft.Colors.BLUE_50,
-    ]
+    )
 
     def __init__(self, label: str, initial_value: int, width: float):
         super().__init__()
@@ -273,6 +280,8 @@ class _SettingsSnapshot:
     word_formations_queue_size: int
     definitions_queue_size: int
     example_mode: str
+    daily_new_limit: int
+    daily_review_limit: int
 
 
 def _capture_settings() -> _SettingsSnapshot:
@@ -293,11 +302,13 @@ def _capture_settings() -> _SettingsSnapshot:
         word_formations_queue_size=int(LearnPreferences.word_formations_queue_size),
         definitions_queue_size=int(LearnPreferences.definitions_queue_size),
         example_mode=LearnPreferences.example_mode,
+        daily_new_limit=int(ReviewPreferences.daily_new_limit),
+        daily_review_limit=int(ReviewPreferences.daily_review_limit),
     )
 
 
 def _default_settings() -> _SettingsSnapshot:
-    """Original Settings values from theme, TTS, and learn preferences."""
+    """Original Settings values from theme, TTS, learn, and review preferences."""
     default_color = _stored_color(AppTheme.DEFAULT_BGCOLOR)
     return _SettingsSnapshot(
         theme_mode=AppTheme.DEFAULT_THEME_MODE,
@@ -315,6 +326,8 @@ def _default_settings() -> _SettingsSnapshot:
         word_formations_queue_size=LearnPreferences.WORD_FORMATIONS_QUEUE_DEFAULT,
         definitions_queue_size=LearnPreferences.DEFINITIONS_QUEUE_DEFAULT,
         example_mode=LearnPreferences.EXAMPLE_MODE_DEFAULT,
+        daily_new_limit=ReviewPreferences.DAILY_NEW_LIMIT_DEFAULT,
+        daily_review_limit=ReviewPreferences.DAILY_REVIEW_LIMIT_DEFAULT,
     )
 
 
@@ -333,7 +346,15 @@ def add_demo_sets(page) -> None:
             close_button_text="OK",
         )
         return
-    except Exception as exc:
+    except (
+        OSError,
+        ValueError,
+        KeyError,
+        RuntimeError,
+        SQLAlchemyError,
+        EmptyDataError,
+        ParserError,
+    ) as exc:
         create_alert_dialog(
             page=page,
             title="Demo sets",
@@ -662,6 +683,44 @@ class SettingsControl(RoutableScreenMixin, ft.Column):
             on_change=self.on_definitions_queue_size_change,
             width=self._content_width,
         )
+        self.review_heading = ft.Text(
+            "Daily reviews",
+            size=20,
+            weight=ft.FontWeight.BOLD,
+            width=self._content_width,
+        )
+        self.review_description = ft.Text(
+            "Limits for daily spaced-repetition flashcards built from Known "
+            "words. You can always continue past the daily limit with "
+            "\"Review more\".",
+            size=14,
+            width=self._content_width,
+        )
+        self.daily_new_limit_slider = PracticeQueueSlider(
+            title="Daily new cards",
+            minimum=ReviewPreferences.DAILY_NEW_LIMIT_MIN,
+            maximum=ReviewPreferences.DAILY_NEW_LIMIT_MAX,
+            divisions=10,
+            initial_value=ReviewPreferences.daily_new_limit,
+            on_change=self.on_daily_new_limit_change,
+            width=self._content_width,
+        )
+        self.daily_review_limit_slider = PracticeQueueSlider(
+            title="Daily review limit",
+            minimum=ReviewPreferences.DAILY_REVIEW_LIMIT_MIN,
+            maximum=ReviewPreferences.DAILY_REVIEW_LIMIT_MAX,
+            divisions=19,
+            initial_value=ReviewPreferences.daily_review_limit,
+            on_change=self.on_daily_review_limit_change,
+            width=self._content_width,
+        )
+        self.review_limit_warning_text = ft.Text(
+            "",
+            size=13,
+            width=self._content_width,
+            visible=False,
+        )
+        self._refresh_review_limit_warning()
         self.demo_description = ft.Text(
             "Add sample learning sets so you can try the app quickly.",
             size=14,
@@ -722,6 +781,17 @@ class SettingsControl(RoutableScreenMixin, ft.Column):
             spacing=16,
             width=self._content_width,
         )
+        self.review_section = ft.Column(
+            controls=[
+                self.review_heading,
+                self.review_description,
+                self.daily_new_limit_slider,
+                self.daily_review_limit_slider,
+                self.review_limit_warning_text,
+            ],
+            spacing=16,
+            width=self._content_width,
+        )
         self.demo_section = ft.Column(
             controls=[
                 self.demo_heading,
@@ -735,6 +805,7 @@ class SettingsControl(RoutableScreenMixin, ft.Column):
         self.defaults_section_divider = self._section_divider()
         self.tts_section_divider = self._section_divider()
         self.learning_section_divider = self._section_divider()
+        self.review_section_divider = self._section_divider()
         self.demo_section_divider = self._section_divider()
 
         self.controls = [
@@ -746,6 +817,8 @@ class SettingsControl(RoutableScreenMixin, ft.Column):
             self.tts_section,
             self.learning_section_divider,
             self.learning_section,
+            self.review_section_divider,
+            self.review_section,
             self.demo_section_divider,
             self.demo_section,
             ft.Container(height=32),
@@ -792,6 +865,26 @@ class SettingsControl(RoutableScreenMixin, ft.Column):
         if control_is_on_page(self.tts_speakers_definitions_preview):
             self.tts_speakers_definitions_preview.update()
 
+    def _refresh_review_limit_warning(self) -> None:
+        new_limit = int(ReviewPreferences.daily_new_limit)
+        review_limit = int(ReviewPreferences.daily_review_limit)
+        exceeds = new_limit > review_limit
+        self.review_limit_warning_text.visible = exceeds
+        self.review_limit_warning_text.color = (
+            ft.Colors.AMBER_300 if AppTheme.is_dark_mode() else ft.Colors.ORANGE_800
+        )
+        if exceeds:
+            self.review_limit_warning_text.value = (
+                f"Daily new cards ({new_limit}) exceeds your daily review limit "
+                f"({review_limit}). Daily sessions are capped at {review_limit} "
+                f"total cards, so at most {review_limit} new cards can appear in "
+                "a daily review."
+            )
+        else:
+            self.review_limit_warning_text.value = ""
+        if control_is_on_page(self.review_limit_warning_text):
+            self.review_limit_warning_text.update()
+
     def apply_layout(self, metrics: LayoutMetrics | None = None):
         metrics = self.resolve_layout_metrics(metrics)
 
@@ -807,6 +900,9 @@ class SettingsControl(RoutableScreenMixin, ft.Column):
             self.tts_heading,
             self.tts_description,
             self.learning_heading,
+            self.review_heading,
+            self.review_description,
+            self.review_limit_warning_text,
             self.demo_description,
             self.retry_until_correct_description,
             self.retry_heading,
@@ -826,6 +922,7 @@ class SettingsControl(RoutableScreenMixin, ft.Column):
             self.appearance_section,
             self.tts_section,
             self.learning_section,
+            self.review_section,
             self.demo_section,
             self.theme_switch_row,
             self.tts_auto_speak_row,
@@ -840,12 +937,15 @@ class SettingsControl(RoutableScreenMixin, ft.Column):
             self.tts_language_dropdown,
             self.tts_section_divider,
             self.learning_section_divider,
+            self.review_section_divider,
             self.demo_section_divider,
         ):
             control.width = metrics.settings_width
         self.background_shade_slider.apply_layout(metrics.settings_width)
         self.word_formations_queue_slider.apply_layout(metrics.settings_width)
         self.definitions_queue_slider.apply_layout(metrics.settings_width)
+        self.daily_new_limit_slider.apply_layout(metrics.settings_width)
+        self.daily_review_limit_slider.apply_layout(metrics.settings_width)
         self.tts_speakers_formations_preview.apply_layout(metrics.settings_width)
         self.tts_speakers_definitions_preview.apply_layout(metrics.settings_width)
         self.tts_speakers_divider.apply_layout(metrics.settings_width)
@@ -866,6 +966,7 @@ class SettingsControl(RoutableScreenMixin, ft.Column):
         page.run_task(self._save_theme_mode, theme_mode_value)
         AppTheme.sync_from_page(page)
         AppTheme.apply_to_page(page)
+        self._refresh_review_limit_warning()
         page.update()
         self.background_shade_slider.update_slider_position()
 
@@ -948,6 +1049,36 @@ class SettingsControl(RoutableScreenMixin, ft.Column):
         if page is not None:
             page.run_task(LearnPreferences.save_definitions_queue_size, size)
 
+    def on_daily_new_limit_change(self, limit: int):
+        limit = ReviewPreferences.parse_daily_new_limit(limit)
+        ReviewPreferences.daily_new_limit = limit
+        daily_new = self.daily_new_limit_slider
+        daily_new.slider.value = limit
+        daily_new.label.value = daily_new._format_label(limit)
+        if control_is_on_page(daily_new.slider):
+            daily_new.slider.update()
+        if control_is_on_page(daily_new.label):
+            daily_new.label.update()
+        self._refresh_review_limit_warning()
+        page = self._get_page()
+        if page is not None:
+            page.run_task(ReviewPreferences.save_daily_new_limit, limit)
+
+    def on_daily_review_limit_change(self, limit: int):
+        limit = ReviewPreferences.parse_daily_review_limit(limit)
+        ReviewPreferences.daily_review_limit = limit
+        daily_review = self.daily_review_limit_slider
+        daily_review.slider.value = limit
+        daily_review.label.value = daily_review._format_label(limit)
+        if control_is_on_page(daily_review.slider):
+            daily_review.slider.update()
+        if control_is_on_page(daily_review.label):
+            daily_review.label.update()
+        self._refresh_review_limit_warning()
+        page = self._get_page()
+        if page is not None:
+            page.run_task(ReviewPreferences.save_daily_review_limit, limit)
+
     async def on_restore_defaults_click(self, e):
         """Reset Settings preferences, or say they are already at defaults.
 
@@ -1006,6 +1137,8 @@ class SettingsControl(RoutableScreenMixin, ft.Column):
         await LearnPreferences.save_definitions_queue_size(
             snapshot.definitions_queue_size
         )
+        await ReviewPreferences.save_daily_new_limit(snapshot.daily_new_limit)
+        await ReviewPreferences.save_daily_review_limit(snapshot.daily_review_limit)
         self._sync_controls_from_preferences()
         self._apply_active_theme()
 
@@ -1067,6 +1200,17 @@ class SettingsControl(RoutableScreenMixin, ft.Column):
         definitions.label.value = definitions._format_label(
             LearnPreferences.definitions_queue_size
         )
+        daily_new = self.daily_new_limit_slider
+        daily_new.slider.value = ReviewPreferences.daily_new_limit
+        daily_new.label.value = daily_new._format_label(
+            ReviewPreferences.daily_new_limit
+        )
+        daily_review = self.daily_review_limit_slider
+        daily_review.slider.value = ReviewPreferences.daily_review_limit
+        daily_review.label.value = daily_review._format_label(
+            ReviewPreferences.daily_review_limit
+        )
+        self._refresh_review_limit_warning()
         self._refresh_speakers_preview()
         self.update_if_mounted()
 
@@ -1079,6 +1223,7 @@ class SettingsControl(RoutableScreenMixin, ft.Column):
             page.theme_mode = AppTheme.theme_mode
         if getattr(page, "views", None) is not None:
             AppTheme.apply_to_page(page)
+        self._refresh_review_limit_warning()
         update = getattr(page, "update", None)
         if callable(update):
             update()

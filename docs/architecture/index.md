@@ -30,10 +30,12 @@ preferences, and the first Home route is described in
 | Module | Responsibility |
 | --- | --- |
 | `data/file_path_manager.py` | Resolves storage directories, the SQLite file, CSV paths, and the TTS cache root. |
-| `data/models.py` | SQLite tables: set, card, visit, and migrated CSV basename. |
+| `data/models.py` | SQLite tables: set, card, visit, migrated CSV, `card_review`, and `review_log`. |
 | `data/repository.py` | Engine, sessions, catalog CRUD, visits, and the startup CSV copy. |
 | `data/app_data.py` | Public catalog and load/save API, plus in-memory learning session state. |
 | `data/set_settings.py` | Per-set learning and TTS overrides on the set row. |
+| `data/srs.py` | Pure SM-2 spaced-repetition scheduler and interval preview formatter. |
+| `data/review_service.py` | SRS enrollment, daily queue assembly, grading, undo, exclusions, and progress stats. |
 | `data/constants.py` | CSV column enums, `checks` / `card_id` names, row cap, and import messages. |
 | `data/csv_processor.py` | Import validation and save into the database; leftover `files.csv` repair. |
 | `data/demo_sets.py` | Bundled demo templates, reserved basenames, and install into the database. |
@@ -76,13 +78,14 @@ and the screen map.
 | `ui/app_theme.py` | Theme mode and preference-backed page bgcolor. |
 | `ui/tts_preferences.py` | App-default TTS language, auto-speak, and speaker flags, backed by preferences. A set may override them. |
 | `ui/learn_preferences.py` | App-default retry flag and practice-queue sizes, backed by preferences. A set may override them. |
+| `ui/review_preferences.py` | Daily SRS new-card and total-review limits, backed by preferences. |
 
 ### Screens
 
 | Module | Responsibility |
 | --- | --- |
 | `ui/screens/` | Contains route-specific controls and behavior. |
-| `ui/components/` | Reusable bodies used by routes (for example Home `TilesContainer`). |
+| `ui/components/` | Reusable bodies used by routes (for example Home `TilesContainer`, `DailyReviewTile`, and review charts). |
 
 ## Continue reading
 
@@ -90,6 +93,7 @@ and the screen map.
 - [Data and storage](data-and-storage.md)
 - [Startup and lifecycle](startup.md)
 - [Learning algorithm](../concepts/learning-algorithm.md)
+- [Daily SRS reviews](../concepts/daily-reviews.md)
 - [UI components](../concepts/ui-components.md)
 - [Import and export](../guides/import-export.md)
 - [Add a screen](../guides/adding-a-screen.md)

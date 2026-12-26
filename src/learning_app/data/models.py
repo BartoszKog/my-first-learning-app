@@ -1,8 +1,11 @@
-"""SQLite tables for the local learning-set store.
+"""SQLite tables for the local learning-set and SRS review store.
 
-The shape is the v1 schema: four tables, UUID text keys, nullable
-overrides on the set, and ``checks`` on both the card and the visit. There is
-no user and no API model. A later server can reuse these tables.
+The schema defines six tables with UUID text keys, nullable per-set overrides
+and an ``include_in_reviews`` flag on ``learning_set``, ``checks`` and
+scheduling metadata on ``card``, visit counters on ``set_opened``, CSV
+migration markers on ``migrated_csv_file``, and decoupled SM-2 flashcard
+state/history on ``card_review`` and ``review_log``. There is no user and no
+API model; a later server can reuse these tables.
 """
 
 from __future__ import annotations

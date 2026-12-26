@@ -127,6 +127,19 @@ def seed_audit_data(data_dir: Path, *, reset: bool = False) -> dict[str, list[st
             },
             {
                 WordDefinitions.DEFINITION.value: (
+                    "A nearly mastered card waiting on one final clean confirmation "
+                    "to verify the blue Known hint above the progress bar"
+                ),
+                WordDefinitions.WORD.value: "almost known",
+                EXAMPLE_SENTENCE_COLUMN: "One clean answer makes an {almost known} card Known.",
+                StatsColumns.CORRECT_ANSWERS.value: 1,
+                StatsColumns.GOOD_ANSWERS_IN_A_ROW.value: False,
+                StatsColumns.GOOD_ANSWER.value: True,
+                StatsColumns.WORD_TO_LEARN.value: False,
+                CHECKS_COLUMN: 1,
+            },
+            {
+                WordDefinitions.DEFINITION.value: (
                     "Short unverified definition used to verify default card spacing"
                 ),
                 WordDefinitions.WORD.value: "concise label",
@@ -182,12 +195,87 @@ def seed_audit_data(data_dir: Path, *, reset: bool = False) -> dict[str, list[st
         )
         stress_added.append(STRESS_WORDS_FILE)
 
+    _seed_srs_audit_history()
+
     return {
         "demo_added": demo_result.added,
         "demo_skipped": demo_result.skipped,
         "stress_added": stress_added,
         "sets": list(get_file_names()),
     }
+
+
+def _seed_srs_audit_history() -> None:
+    """Seed deterministic SRS schedules and review logs when none exist yet."""
+    from datetime import UTC, datetime, timedelta
+
+    from sqlmodel import select
+
+    from learning_app.data.models import CardReview, ReviewLog
+    from learning_app.data.repository import _session, cards_for
+    from learning_app.data.srs import ReviewRating, local_review_day
+
+    with _session() as session:
+        if session.exec(select(CardReview)).first() is not None:
+            return
+
+    def_cards = cards_for(STRESS_DEFINITIONS_FILE)
+    word_cards = cards_for(STRESS_WORDS_FILE)
+    if len(def_cards) < 2 or len(word_cards) < 2:
+        return
+
+    today = local_review_day()
+    now_utc = datetime.now(UTC).replace(microsecond=0)
+
+    due_card = def_cards[1]  # Known card in stress definitions set
+    mature_card = word_cards[1]  # Known card in stress words set
+
+    with _session() as session:
+        session.add(
+            CardReview(
+                card_id=due_card.id,
+                due_date=today.isoformat(),
+                interval_days=6,
+                ease_factor=2.5,
+                repetitions=2,
+                lapses=0,
+                last_reviewed_at=now_utc - timedelta(days=6),
+                enrolled_at=now_utc - timedelta(days=10),
+                excluded=False,
+            )
+        )
+        session.add(
+            CardReview(
+                card_id=mature_card.id,
+                due_date=(today + timedelta(days=14)).isoformat(),
+                interval_days=28,
+                ease_factor=2.65,
+                repetitions=4,
+                lapses=0,
+                last_reviewed_at=now_utc - timedelta(days=1),
+                enrolled_at=now_utc - timedelta(days=35),
+                excluded=False,
+            )
+        )
+        sample_logs = [
+            (due_card.id, ReviewRating.GOOD, today - timedelta(days=4), True, 0, 1),
+            (mature_card.id, ReviewRating.HARD, today - timedelta(days=3), False, 6, 8),
+            (due_card.id, ReviewRating.AGAIN, today - timedelta(days=2), False, 1, 0),
+            (due_card.id, ReviewRating.GOOD, today - timedelta(days=2), False, 0, 6),
+            (mature_card.id, ReviewRating.EASY, today - timedelta(days=1), False, 8, 28),
+        ]
+        for card_id, rating, day, is_new, before, after in sample_logs:
+            session.add(
+                ReviewLog(
+                    card_id=card_id,
+                    rating=int(rating),
+                    reviewed_date=day.isoformat(),
+                    reviewed_at=now_utc - timedelta(days=max((today - day).days, 0)),
+                    is_new_enrollment=is_new,
+                    interval_before=before,
+                    interval_after=after,
+                )
+            )
 
 
 def main(argv: list[str] | None = None) -> int:

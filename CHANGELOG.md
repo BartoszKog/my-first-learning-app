@@ -25,6 +25,8 @@ body and fails if it is missing.
 - Transparent light and dark learning-algorithm state graphs (`graph_light.png`, `graph_dark.png`) that match every app background shade on the Info screen and follow `prefers-color-scheme` in `README.md`
 
 ### Changed
+- Capitalize only the first character of set titles and subtitles (keeping subsequent uppercase letters such as acronyms intact, without imposing a character limit on subtitles), and unify set-naming and suffix helpers in `data/set_naming.py`
+- Derive exported CSV filenames from each set's current title with spaces and letter casing preserved (for example `Demo EN-PL_definitions.csv`), and suggest import titles from both `*_words.csv` / `*_definitions.csv` and plain `.csv` filenames with underscores converted to spaces
 - Improve the learning queue and mastery threshold: cap the active in-progress working set at `3 × queue_size`, schedule due active cards by difficulty cooldown (immediately for `0/0/1`, after ~1 round for `1/0/1`, and after ~2 rounds for `1/0/0` and `1/1/1`), and require 2 consecutive correct answers to reach Known without mistakes or 3 consecutive correct answers after any mistake
 - With **Retype until correct** on, a wrong answer advances via **Next** instead of blocking on Try again and re-queues the card later in the same session (3 -> 2 -> 1 cards later, or 2 -> 1 for cards with prior mistakes) until typed correctly; word-formation cards keep already-correct fields filled and locked when they return, definition cards in After check mode keep the example hidden until Check, stats record once per card per session, and the session progress bar advances only on a correct answer. On word-formation cards that credit is per field: one newly correct field out of four adds 0.25, already-locked fields are not counted again, and the card still totals 1 when every field is correct
 - Default **Example sentences** mode to Hint for new installs and Restore defaults (existing saved preference is unchanged)
@@ -38,6 +40,9 @@ body and fails if it is missing.
 - Changed theme seed to teal and changed some buttons to filled ones
 - Group adjacent words into one gap in the demo definition examples
 - Document example sentences in the developer docs, README, and in-app Info, including a sample `example_sentence` column
+
+### Fixed
+- Strip existing `.csv` and mismatched set suffixes when building internal basenames during CSV import so filenames no longer bake `csv` into the stem, and fall back to a default stem when no alphanumeric characters remain
 
 ## [1.0.8] - 2026-11-05
 

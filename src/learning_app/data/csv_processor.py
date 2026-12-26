@@ -34,8 +34,13 @@ from learning_app.data.constants import (
 from learning_app.data.demo_sets import allocate_unique_set_basename
 from learning_app.data.example_sentence import example_sentence_error
 from learning_app.data.file_path_manager import FilePathManager
+from learning_app.data.set_naming import (
+    SET_SUFFIX_WORDS,
+    SET_SUFFIXES,
+    sanitize_file_name,
+    title_from_file_name,
+)
 
-_SET_SUFFIXES = ("_words.csv", "_definitions.csv")
 _REQUIRED_CATALOG_COLUMNS = (
     FilesColumns.FILE_NAME.value,
     FilesColumns.TITLE.value,
@@ -56,11 +61,7 @@ def _example_cell_is_empty(value: object) -> bool:
 
 def _title_from_set_basename(file_name: str) -> str:
     name = os.path.basename(str(file_name))
-    for suffix in _SET_SUFFIXES:
-        if name.endswith(suffix):
-            stem = name[: -len(suffix)]
-            return stem.capitalize() if stem else name
-    return name
+    return title_from_file_name(name, fallback=name)
 
 
 def _catalog_from_set_files_on_disk() -> pd.DataFrame:
@@ -68,7 +69,7 @@ def _catalog_from_set_files_on_disk() -> pd.DataFrame:
     rows = []
     if os.path.isdir(csv_dir):
         for name in sorted(os.listdir(csv_dir)):
-            if name.endswith(_SET_SUFFIXES):
+            if name.endswith(SET_SUFFIXES):
                 rows.append({
                     FilesColumns.FILE_NAME.value: name,
                     FilesColumns.TITLE.value: _title_from_set_basename(name),
@@ -152,7 +153,7 @@ def _recover_catalog_csv(path: str) -> tuple[pd.DataFrame | None, list[str]]:
 
 
 def _is_set_basename(name: object) -> bool:
-    return str(name).endswith(_SET_SUFFIXES)
+    return str(name).endswith(SET_SUFFIXES)
 
 
 def _catalog_file_names_are_valid(files_data: pd.DataFrame | None) -> bool:
@@ -189,26 +190,16 @@ class CSVProcessor:
         return df
 
     @staticmethod
-    def __sanitize_file_name(file_name: str, suffix: str) -> str:
-        # remove suffix from the file name
-        file_name = file_name[:-len(suffix)] if suffix else file_name
-        file_name = "".join([char for char in file_name if char.isalnum()])
-        # add suffix to the file name
-        file_name += suffix
-        return file_name
-
-    @staticmethod
     def __create_appropriate_file_name(imported_file_name: str) -> str:
         # raise exception if imported_file_name is None
         if imported_file_name is None:
             raise ValueError("imported_file_name cannot be None")
         # raise exception if imported_file_name does not end with some suffix
-        suffixes = ["_words.csv", "_definitions.csv"]
-        if not any(imported_file_name.endswith(suffix) for suffix in suffixes):
+        if not any(imported_file_name.endswith(suffix) for suffix in SET_SUFFIXES):
             raise ValueError(f"imported_file_name {imported_file_name} does not end with any of the expected suffixes")
 
-        chosen_suffix = next((suffix for suffix in suffixes if imported_file_name.endswith(suffix)), None)
-        base_name = CSVProcessor.__sanitize_file_name(imported_file_name, chosen_suffix)
+        kind = "words" if imported_file_name.endswith(SET_SUFFIX_WORDS) else "definitions"
+        base_name = sanitize_file_name(imported_file_name, kind)
         return allocate_unique_set_basename(base_name)
 
     @staticmethod
@@ -396,13 +387,7 @@ class CSVProcessor:
                     df = CSVProcessor.__add_statistics_columns(df)
 
         # preparing file name (suffix is an internal convention; repair silently)
-        expected_suffix = f"_{data_type}.csv"
-        if file_name.endswith(expected_suffix):
-            file_name = CSVProcessor.__create_appropriate_file_name(file_name)
-        else:
-            file_name = CSVProcessor.__sanitize_file_name(file_name, "")
-            file_name += expected_suffix
-            file_name = CSVProcessor.__create_appropriate_file_name(file_name)
+        file_name = allocate_unique_set_basename(sanitize_file_name(file_name, data_type))
 
         # correct the index
         df = CSVProcessor.__make_index_from_zero_increasing_by_one(df)
@@ -548,12 +533,7 @@ class CSVProcessor:
                 if not name_source.endswith(expected_suffix):
                     requires_specific_actions = True
 
-                # Suggest a title only when the original name already uses the
-                # app suffix (avoids temp basenames like tmpXXXX on web).
-                for suffix in ["_words.csv", "_definitions.csv"]:
-                    if name_source.endswith(suffix):
-                        name_suggestion = name_source[: -len(suffix)]
-                        break
+                name_suggestion = title_from_file_name(name_source, allow_plain_csv=True)
 
         # Check for statistics columns
         if is_valid:
@@ -715,7 +695,7 @@ class CSVProcessor:
         missing_files = []
         for file_name in files_data[FilesColumns.FILE_NAME.value]:
             file_name = str(file_name)
-            if not (file_name.endswith("_words.csv") or file_name.endswith("_definitions.csv")):
+            if not file_name.endswith(SET_SUFFIXES):
                 invalid_file_names.append(file_name)
 
             # Check if the file physically exists

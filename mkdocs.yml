@@ -146,6 +146,7 @@ nav:
           - Models: reference/models.md
           - Repository: reference/repository.md
           - App data: reference/app_data.md
+          - Set naming: reference/set_naming.md
           - Set settings: reference/set_settings.md
           - Constants: reference/constants.md
           - CSV processor: reference/csv_processor.md

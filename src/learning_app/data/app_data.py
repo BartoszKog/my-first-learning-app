@@ -27,6 +27,11 @@ from learning_app.data.constants import (
     WordDefinitions,
 )
 from learning_app.data.file_path_manager import FilePathManager
+from learning_app.data.set_naming import (
+    SET_SUFFIX_DEFINITIONS,
+    SET_SUFFIX_WORDS,
+    sanitize_file_name as sanitize_file_name,
+)
 
 _SET_OVERRIDE_COLUMNS = [
     FilesColumns.TTS_LANGUAGE.value,
@@ -200,9 +205,9 @@ def get_kind_of_file_and_validate(file_name: str) -> str:
     Raises:
         Exception: If the name does not use a supported suffix.
     """
-    if file_name.endswith("_words.csv"):
+    if file_name.endswith(SET_SUFFIX_WORDS):
         return "words"
-    elif file_name.endswith("_definitions.csv"):
+    elif file_name.endswith(SET_SUFFIX_DEFINITIONS):
         return "definitions"
     else:
         raise Exception("The file_name must end with _words.csv or _definitions.csv.")
@@ -315,24 +320,6 @@ def set_file_exists(file_name: str) -> bool:
     from learning_app.data.repository import set_exists
 
     return set_exists(file_name)
-
-
-def sanitize_file_name(file_name: str, kind: str) -> str:
-    """Build a safe set basename with the given kind suffix.
-
-    Non-alphanumeric characters are stripped before ``_{kind}.csv`` is
-    appended.
-
-    Args:
-        file_name: Raw title or stem supplied by the user.
-        kind: ``\"words\"`` or ``\"definitions\"``.
-
-    Returns:
-        Basename such as ``Animals_words.csv``.
-    """
-    file_name = "".join([c for c in file_name if c.isalnum()]).rstrip()
-    file_name = f"{file_name}_{kind}.csv"
-    return file_name
 
 
 def get_file_names_and_titles(sort_mode: SetSortMode = SetSortMode.LAST_USED) -> list[dict]:

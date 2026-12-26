@@ -46,6 +46,7 @@ from learning_app.data.models import (
     SetOpened,
     new_id,
 )
+from learning_app.data.set_naming import SET_SUFFIXES, title_from_file_name
 
 _engine: Engine | None = None
 _engine_path: str | None = None
@@ -494,11 +495,7 @@ def _utc_now() -> datetime:
 
 
 def _placeholder_title(basename: str) -> str:
-    for suffix in ("_words.csv", "_definitions.csv"):
-        if basename.endswith(suffix):
-            stem = basename[: -len(suffix)]
-            return stem.capitalize() if stem else basename
-    return basename
+    return title_from_file_name(basename, fallback=basename)
 
 
 def _set_by_name(session: Session, basename: str) -> LearningSet | None:
@@ -907,7 +904,7 @@ def _read_set_for_migration(basename: str, set_path: str):
         stringify_content_columns,
     )
 
-    if not basename.endswith(("_words.csv", "_definitions.csv")):
+    if not basename.endswith(SET_SUFFIXES):
         return None
     try:
         kind = get_kind_of_file_and_validate(basename)

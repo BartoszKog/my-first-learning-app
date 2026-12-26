@@ -4,14 +4,15 @@ from pathlib import Path
 
 import flet as ft
 
-from learning_app.data.csv_processor import CSVProcessor
 from learning_app.data.constants import TITLE_MAX_LENGTH
-from learning_app.ui.components.tiles_container import TilesContainer
+from learning_app.data.csv_processor import CSVProcessor
+from learning_app.data.set_naming import capitalize_first
 from learning_app.ui.app_chrome import AppChrome
+from learning_app.ui.app_session import AppSession
 from learning_app.ui.body_registry import BodyRegistry
+from learning_app.ui.components.tiles_container import TilesContainer
 from learning_app.ui.layout_metrics import LayoutMetrics, is_android_platform
 from learning_app.ui.page_functions import create_alert_dialog
-from learning_app.ui.app_session import AppSession
 from learning_app.ui.routable_screen import RoutableScreenMixin
 
 
@@ -311,7 +312,7 @@ class ImportExportControl(RoutableScreenMixin, ft.Container):
 
             if validation_result["is_valid"]:
                 suggestion = (validation_result["name_suggestion"] or "")[:TITLE_MAX_LENGTH]
-                self.title_field.value = suggestion.capitalize() if suggestion else ""
+                self.title_field.value = capitalize_first(suggestion)
                 self.subtitle_field.value = ""
                 self.__make_layout_for_chosen_file(file.name, resolved_path)
                 self.__set_validation_properties(validation_result)
@@ -361,8 +362,8 @@ class ImportExportControl(RoutableScreenMixin, ft.Container):
             assert self.chosen_file_path is not None, "chosen_file_path must be not None"
             chosen_file_path = self.chosen_file_path
             chosen_file = self.chosen_file
-            title = self.title_field.value.strip().capitalize()
-            subtitle = (self.subtitle_field.value or "").strip().capitalize()
+            title = capitalize_first(self.title_field.value)
+            subtitle = capitalize_first(self.subtitle_field.value)
             validation_data_type = self.validation_data_type
             validation_warnings = self.validation_warnings
 

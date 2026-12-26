@@ -20,6 +20,7 @@ from learning_app.data.app_data import (
     stringify_content_columns,
 )
 from learning_app.data.constants import CHECKS_COLUMN, StatsColumns
+from learning_app.data.set_naming import SET_SUFFIXES
 
 DEMO_SETS: list[dict[str, str]] = [
     {
@@ -104,13 +105,12 @@ def allocate_unique_set_basename(preferred_basename: str) -> str:
     if preferred_basename is None:
         raise ValueError("preferred_basename cannot be None")
 
-    suffixes = ["_words.csv", "_definitions.csv"]
-    if not any(preferred_basename.endswith(suffix) for suffix in suffixes):
+    if not any(preferred_basename.endswith(suffix) for suffix in SET_SUFFIXES):
         raise ValueError(
             f"preferred_basename {preferred_basename} does not end with any of the expected suffixes"
         )
 
-    chosen_suffix = next(suffix for suffix in suffixes if preferred_basename.endswith(suffix))
+    chosen_suffix = next(suffix for suffix in SET_SUFFIXES if preferred_basename.endswith(suffix))
     existing = get_file_names()
 
     if not is_set_name_taken(preferred_basename, existing):

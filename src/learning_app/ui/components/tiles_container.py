@@ -5,12 +5,12 @@ import flet as ft
 
 from learning_app.data.app_data import get_file_names_and_titles
 from learning_app.data.constants import FilesColumns, SetSortMode
+from learning_app.ui.app_session import AppSession
 from learning_app.ui.components.content_tile import ContentTile
 from learning_app.ui.components.daily_review_tile import DailyReviewTile
 from learning_app.ui.layout_host import control_is_on_page
 from learning_app.ui.layout_metrics import LayoutMetrics, LayoutMetricsStore
 from learning_app.ui.page_functions import create_alert_dialog
-from learning_app.ui.app_session import AppSession
 
 
 class TilesContainer(ft.Container):
@@ -97,6 +97,8 @@ class TilesContainer(ft.Container):
 
         self.export_mode = export_mode
         self.searching = False
+        self._body_width: float | None = None
+        self.daily_review_tile: DailyReviewTile | None = None
         self.tiles_with_patterns = []
         self.last_pattern = ""
         self.index_of_focused_tile = 0
@@ -181,7 +183,7 @@ class TilesContainer(ft.Container):
         if self.searching:
             return tiles
         if not self.export_mode:
-            self.daily_review_tile = DailyReviewTile()
+            self.daily_review_tile = DailyReviewTile(body_width=self._body_width)
             return [self.daily_review_tile, self.sort_bar] + tiles
         self.daily_review_tile = None
         return [self.sort_bar] + tiles
@@ -295,9 +297,12 @@ class TilesContainer(ft.Container):
     def apply_flex_layout(self, metrics: LayoutMetrics | None = None):
         if metrics is None:
             metrics = LayoutMetricsStore.get()
+        self._body_width = metrics.body_width
         self.expand = True
         self.width = metrics.body_width
         self.height = None
+        if self.daily_review_tile is not None:
+            self.daily_review_tile.apply_width(metrics.body_width)
         if self.empty_home_text is not None:
             self.empty_home_text.width = max(metrics.body_width - 40, 0)
         if control_is_on_page(self):

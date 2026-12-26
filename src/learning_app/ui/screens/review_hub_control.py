@@ -27,6 +27,13 @@ from learning_app.ui.route_paths import (
 
 _MUTED_COLOR = ft.Colors.BLUE_GREY_400
 _CARD_PADDING = 14
+_COMPACT_CARD_STACK_THRESHOLD = 420
+_ACTION_BUTTON_STYLE = ft.ButtonStyle(
+    padding=ft.Padding.symmetric(horizontal=12, vertical=10),
+)
+_COMPACT_HEADER_BUTTON_STYLE = ft.ButtonStyle(
+    padding=ft.Padding.symmetric(horizontal=12, vertical=8),
+)
 
 
 def format_tomorrow_forecast(summary) -> tuple[str, bool]:
@@ -77,6 +84,8 @@ class ReviewHubControl(RoutableScreenMixin, ft.Column):
         self.horizontal_alignment = ft.CrossAxisAlignment.CENTER
         self.spacing = 14
 
+        inner = max(0, width - 2 * _CARD_PADDING)
+
         self.summary_title = ft.Text("", size=20, weight=ft.FontWeight.BOLD)
         self.summary_subtitle = ft.Text("", size=14, color=_MUTED_COLOR)
         self.summary_meta = ft.Text("", size=13, color=_MUTED_COLOR)
@@ -85,27 +94,30 @@ class ReviewHubControl(RoutableScreenMixin, ft.Column):
             content="Start daily review",
             icon=ft.Icons.PLAY_ARROW,
             on_click=self.on_start_review_click,
-            width=max(0, width - 2 * _CARD_PADDING),
+            width=inner,
+            style=_ACTION_BUTTON_STYLE,
         )
         self.review_more_due_button = ft.OutlinedButton(
             content="Review more due cards",
             icon=ft.Icons.PLAY_ARROW,
             on_click=self.on_review_more_due_click,
-            width=max(0, width - 2 * _CARD_PADDING),
+            width=inner,
+            style=_ACTION_BUTTON_STYLE,
             visible=False,
         )
         self.review_more_new_button = ft.OutlinedButton(
             content="Add more new cards",
             icon=ft.Icons.ADD_CIRCLE_OUTLINE,
             on_click=self.on_review_more_new_click,
-            width=max(0, width - 2 * _CARD_PADDING),
+            width=inner,
+            style=_ACTION_BUTTON_STYLE,
             visible=False,
         )
         self.extra_new_warning_text = ft.Text(
             "",
             size=12,
             color=_MUTED_COLOR,
-            width=max(0, width - 2 * _CARD_PADDING),
+            width=inner,
             visible=False,
         )
         self._no_new_cards_action_target: str | None = None
@@ -113,7 +125,7 @@ class ReviewHubControl(RoutableScreenMixin, ft.Column):
             "",
             size=12,
             color=_MUTED_COLOR,
-            width=max(0, width - 2 * _CARD_PADDING),
+            width=inner,
         )
         self.no_new_cards_action_button = ft.TextButton(
             content="Learning sets",
@@ -129,7 +141,7 @@ class ReviewHubControl(RoutableScreenMixin, ft.Column):
             spacing=2,
             tight=True,
             horizontal_alignment=ft.CrossAxisAlignment.START,
-            width=max(0, width - 2 * _CARD_PADDING),
+            width=inner,
             visible=False,
         )
         self.summary_card = ft.Container(
@@ -146,7 +158,7 @@ class ReviewHubControl(RoutableScreenMixin, ft.Column):
                     self.no_new_cards_hint_row,
                 ],
                 spacing=10,
-                width=max(0, width - 2 * _CARD_PADDING),
+                width=inner,
             ),
             padding=_CARD_PADDING,
             border=ft.Border.all(1.5, ft.Colors.TEAL_700),
@@ -154,28 +166,20 @@ class ReviewHubControl(RoutableScreenMixin, ft.Column):
             width=width,
         )
 
+        self.sets_heading = ft.Text("Included sets", size=16, weight=ft.FontWeight.BOLD)
         self.sets_summary_text = ft.Text("", size=14)
         self.manage_sets_button = ft.OutlinedButton(
             content="Choose sets",
             icon=ft.Icons.CHECKLIST,
             on_click=self.on_manage_sets_click,
+            style=_ACTION_BUTTON_STYLE,
         )
         self.sets_card = ft.Container(
-            content=ft.Row(
-                [
-                    ft.Column(
-                        [
-                            ft.Text("Included sets", size=16, weight=ft.FontWeight.BOLD),
-                            self.sets_summary_text,
-                        ],
-                        spacing=2,
-                        expand=True,
-                    ),
-                    self.manage_sets_button,
-                ],
-                alignment=ft.MainAxisAlignment.SPACE_BETWEEN,
-                vertical_alignment=ft.CrossAxisAlignment.CENTER,
-                width=max(0, width - 2 * _CARD_PADDING),
+            content=self._build_action_card_content(
+                self.sets_heading,
+                self.sets_summary_text,
+                self.manage_sets_button,
+                width,
             ),
             padding=_CARD_PADDING,
             border=ft.Border.all(1.5, ft.Colors.BLUE_GREY_700),
@@ -183,28 +187,20 @@ class ReviewHubControl(RoutableScreenMixin, ft.Column):
             width=width,
         )
 
+        self.cards_heading = ft.Text("Flashcards in reviews", size=16, weight=ft.FontWeight.BOLD)
         self.cards_summary_text = ft.Text("", size=14)
         self.manage_cards_button = ft.OutlinedButton(
             content="Manage cards",
             icon=ft.Icons.TUNE,
             on_click=self.on_manage_cards_click,
+            style=_ACTION_BUTTON_STYLE,
         )
         self.cards_card = ft.Container(
-            content=ft.Row(
-                [
-                    ft.Column(
-                        [
-                            ft.Text("Flashcards in reviews", size=16, weight=ft.FontWeight.BOLD),
-                            self.cards_summary_text,
-                        ],
-                        spacing=2,
-                        expand=True,
-                    ),
-                    self.manage_cards_button,
-                ],
-                alignment=ft.MainAxisAlignment.SPACE_BETWEEN,
-                vertical_alignment=ft.CrossAxisAlignment.CENTER,
-                width=max(0, width - 2 * _CARD_PADDING),
+            content=self._build_action_card_content(
+                self.cards_heading,
+                self.cards_summary_text,
+                self.manage_cards_button,
+                width,
             ),
             padding=_CARD_PADDING,
             border=ft.Border.all(1.5, ft.Colors.BLUE_GREY_700),
@@ -217,9 +213,10 @@ class ReviewHubControl(RoutableScreenMixin, ft.Column):
             content="Stats",
             icon=ft.Icons.BAR_CHART,
             on_click=self.on_view_stats_click,
+            style=_COMPACT_HEADER_BUTTON_STYLE,
         )
         self.weekly_chart = WeeklyReviewBarChart(
-            width=max(0, width - 2 * _CARD_PADDING),
+            width=inner,
         )
         self.progress_header_row = ft.Row(
             [
@@ -235,7 +232,7 @@ class ReviewHubControl(RoutableScreenMixin, ft.Column):
             ],
             alignment=ft.MainAxisAlignment.SPACE_BETWEEN,
             vertical_alignment=ft.CrossAxisAlignment.CENTER,
-            width=max(0, width - 2 * _CARD_PADDING),
+            width=inner,
         )
         self.progress_card = ft.Container(
             content=ft.Column(
@@ -245,7 +242,7 @@ class ReviewHubControl(RoutableScreenMixin, ft.Column):
                 ],
                 spacing=10,
                 tight=True,
-                width=max(0, width - 2 * _CARD_PADDING),
+                width=inner,
             ),
             padding=_CARD_PADDING,
             border=ft.Border.all(1.5, ft.Colors.BLUE_GREY_700),
@@ -263,6 +260,36 @@ class ReviewHubControl(RoutableScreenMixin, ft.Column):
         ]
 
         self.refresh_content()
+
+    @staticmethod
+    def _build_action_card_content(
+        heading: ft.Text,
+        summary_text: ft.Text,
+        button: ft.OutlinedButton,
+        width: float,
+    ) -> ft.Control:
+        inner = max(0, width - 2 * _CARD_PADDING)
+        if width < _COMPACT_CARD_STACK_THRESHOLD:
+            button.width = inner
+            return ft.Column(
+                [
+                    ft.Column([heading, summary_text], spacing=2, tight=True, width=inner),
+                    button,
+                ],
+                spacing=10,
+                tight=True,
+                width=inner,
+            )
+        button.width = None
+        return ft.Row(
+            [
+                ft.Column([heading, summary_text], spacing=2, expand=True),
+                button,
+            ],
+            alignment=ft.MainAxisAlignment.SPACE_BETWEEN,
+            vertical_alignment=ft.CrossAxisAlignment.CENTER,
+            width=inner,
+        )
 
     def _get_page(self):
         if control_is_on_page(self):
@@ -336,8 +363,8 @@ class ReviewHubControl(RoutableScreenMixin, ft.Column):
             self.start_review_button.disabled = True
 
         self.summary_meta.value = (
-            f"Active in reviews: {summary.total_in_reviews} · "
-            f"Manually removed: {summary.total_excluded}"
+            f"Active in reviews:\u00A0{summary.total_in_reviews} · "
+            f"Manually removed:\u00A0{summary.total_excluded}"
         )
 
         if (
@@ -363,10 +390,12 @@ class ReviewHubControl(RoutableScreenMixin, ft.Column):
                 extra_due_batch_size(summary.daily_review_limit),
             )
             noun = "card" if due_batch == 1 else "cards"
-            self.review_more_due_button.content = (
-                f"Review {due_batch} more due {noun} "
-                f"({summary.extra_due_available} waiting)"
-            )
+            if summary.extra_due_available > due_batch:
+                self.review_more_due_button.content = (
+                    f"Review {due_batch} more due ({summary.extra_due_available}\u00A0left)"
+                )
+            else:
+                self.review_more_due_button.content = f"Review {due_batch} more due {noun}"
 
         self.review_more_new_button.visible = show_extra_new
         if show_extra_new:
@@ -375,10 +404,12 @@ class ReviewHubControl(RoutableScreenMixin, ft.Column):
                 extra_new_batch_size(summary.daily_new_limit),
             )
             noun = "card" if new_batch == 1 else "cards"
-            self.review_more_new_button.content = (
-                f"Add {new_batch} more new {noun} "
-                f"({summary.extra_new_available} available)"
-            )
+            if summary.extra_new_available > new_batch:
+                self.review_more_new_button.content = (
+                    f"Add {new_batch} more new {noun} ({summary.extra_new_available})"
+                )
+            else:
+                self.review_more_new_button.content = f"Add {new_batch} more new {noun}"
             if summary.due_tomorrow_total + new_batch > summary.daily_review_limit:
                 self.extra_new_warning_text.value = (
                     f"Adding new cards will push tomorrow's queue above your "
@@ -442,11 +473,11 @@ class ReviewHubControl(RoutableScreenMixin, ft.Column):
             day_noun = "day" if progress.current_streak == 1 else "days"
             self.streak_summary_text.value = (
                 f"Streak: {progress.current_streak} {day_noun} · "
-                f"{progress.active_days_30d}/30 active days"
+                f"{progress.active_days_30d}/30\u00A0active\u00A0days"
             )
         elif progress.active_days_30d > 0:
             self.streak_summary_text.value = (
-                f"No active streak · {progress.active_days_30d}/30 active days"
+                f"No active streak · {progress.active_days_30d}/30\u00A0active\u00A0days"
             )
         else:
             self.streak_summary_text.value = "Start a daily review to begin your streak"
@@ -514,9 +545,19 @@ class ReviewHubControl(RoutableScreenMixin, ft.Column):
         self.no_new_cards_hint_text.width = inner
         self.no_new_cards_hint_row.width = inner
         self.sets_card.width = width
-        self.sets_card.content.width = inner
+        self.sets_card.content = self._build_action_card_content(
+            self.sets_heading,
+            self.sets_summary_text,
+            self.manage_sets_button,
+            width,
+        )
         self.cards_card.width = width
-        self.cards_card.content.width = inner
+        self.cards_card.content = self._build_action_card_content(
+            self.cards_heading,
+            self.cards_summary_text,
+            self.manage_cards_button,
+            width,
+        )
         self.progress_card.width = width
         self.progress_card.content.width = inner
         self.progress_header_row.width = inner

@@ -167,7 +167,9 @@ def test_daily_review_tile_visible_on_home_only():
     export = TilesContainer(export_mode=True)
 
     assert isinstance(home.list_view.controls[0], DailyReviewTile)
-    assert "2 cards" in home.list_view.controls[0].title_text.value
+    assert home.list_view.controls[0].title_text.value == "Daily review"
+    assert home.list_view.controls[0].count_badge.visible is True
+    assert home.list_view.controls[0].count_badge_text.value == "2 cards"
     assert not any(isinstance(c, DailyReviewTile) for c in export.list_view.controls)
 
     home.searching = True
@@ -755,7 +757,9 @@ def test_daily_review_tile_and_hub_show_capped_queue_and_waiting_counts():
     ReviewPreferences.daily_review_limit = 10
 
     tile = DailyReviewTile()
-    assert tile.title_text.value == "Daily review · 10 cards"
+    assert tile.title_text.value == "Daily review"
+    assert tile.count_badge.visible is True
+    assert tile.count_badge_text.value == "10 cards"
     assert "10 due" in tile.subtitle_text.value
     assert "12 more waiting" in tile.subtitle_text.value
     assert "10 new" not in tile.subtitle_text.value
@@ -768,8 +772,25 @@ def test_daily_review_tile_and_hub_show_capped_queue_and_waiting_counts():
     # Daily cap 20, new cap 5 -> 12 due + 5 new in today's queue, 5 new waiting
     ReviewPreferences.daily_review_limit = 20
     tile_mixed = DailyReviewTile()
-    assert tile_mixed.title_text.value == "Daily review · 17 cards"
+    assert tile_mixed.title_text.value == "Daily review"
+    assert tile_mixed.count_badge.visible is True
+    assert tile_mixed.count_badge_text.value == "17 cards"
     assert "12 due · 5 new · 5 more waiting" in tile_mixed.subtitle_text.value
+
+    # Narrow mobile width omits the multi-line breakdown and shows fitting pills beside count;
+    # medium width where title + count fit on row 1 avoids wrapping an orphan pill;
+    # wide width restores the single-line subtitle breakdown and hides extra pills
+    tile_mixed.apply_width(320)
+    assert tile_mixed.subtitle_text.value == "Tap to start flashcards"
+    assert tile_mixed.new_badge.visible is True
+    assert tile_mixed.new_badge_text.value == "5 new"
+    tile_mixed.apply_width(345)
+    assert tile_mixed.subtitle_text.value == "Tap to start flashcards"
+    assert tile_mixed.new_badge.visible is False
+    tile_mixed.apply_width(720)
+    assert "12 due · 5 new · 5 more waiting" in tile_mixed.subtitle_text.value
+    assert tile_mixed.new_badge.visible is False
+    assert tile_mixed.extra_badge.visible is False
 
     hub.refresh_content()
     assert hub.summary_title.value == "17 cards ready today"
@@ -1137,6 +1158,7 @@ def test_review_hub_and_tile_show_new_cards_paused_when_daily_new_limit_is_zero(
 
     tile = DailyReviewTile()
     assert tile.title_text.value == "Daily review"
+    assert tile.count_badge.visible is False
     assert tile.subtitle_text.value == "New cards paused · 2 new available"
 
 
@@ -1238,4 +1260,154 @@ def test_review_session_exclude_and_ctrl_z_undo_and_retry_preview():
         AppChrome._bottom_appbar = prev_bottom
 
 
+def test_weekly_chart_cap_line_only_in_new_review_mode_and_extends_without_overlap():
+    from datetime import date, timedelta
 
+    from learning_app.data.review_service import DailyActivityPoint
+
+    day0 = date(2026, 12, 25)
+    bars = (
+        DailyActivityPoint(day=day0 - timedelta(days=5), good_count=10, review_cards=10),
+        DailyActivityPoint(day=day0 - timedelta(days=4), good_count=8, review_cards=8),
+        DailyActivityPoint(day=day0 - timedelta(days=3), good_count=20, review_cards=20),
+        DailyActivityPoint(day=day0 - timedelta(days=2), good_count=15, review_cards=15),
+        DailyActivityPoint(day=day0 - timedelta(days=1), good_count=12, review_cards=12),
+        DailyActivityPoint(
+            day=day0,
+            is_today=True,
+            again_count=25,
+            good_count=45,
+            new_cards=10,
+            review_cards=32,
+        ),
+        DailyActivityPoint(
+            day=day0 + timedelta(days=1),
+            is_tomorrow=True,
+            due_forecast=38,
+            new_forecast=12,
+        ),
+    )
+
+    # 1. Ratings mode: never shows the Cap line (even when Today/Tomorrow reach or exceed Cap 50)
+    chart = WeeklyReviewBarChart(
+        bars,
+        daily_review_limit=50,
+        mode=WeeklyReviewBarChart.MODE_RATINGS,
+        width=600,
+    )
+    ratings_stack = chart.plot_holder.content.content.controls[0]
+    assert len(ratings_stack.controls) == 1
+    assert isinstance(ratings_stack.controls[0], ft.Row)
+    assert ratings_stack.width == WeeklyReviewBarChart._MAX_PLOT_WIDTH
+
+    # 2. New / Review mode on desktop (600px): shows Cap 50 extended past the right bar
+    #    with equal symmetric left margin so the bar area stays centered.
+    chart.set_mode(WeeklyReviewBarChart.MODE_TYPE)
+    wide_stack = chart.plot_holder.content.content.controls[0]
+    assert len(wide_stack.controls) == 3
+    cap_line, cap_label_box, bars_row = wide_stack.controls
+    assert cap_label_box.content.value == "Cap 50"
+    assert cap_label_box.right == 0
+    assert bars_row.width == WeeklyReviewBarChart._MAX_PLOT_WIDTH
+    assert bars_row.left > 0
+    assert wide_stack.width == pytest.approx(bars_row.width + 2 * bars_row.left)
+    assert cap_line.left == 0
+    assert cap_line.right == 0
+
+    # 3. Medium width with room for symmetric margins (380px): keeps equal left/right margins
+    chart.set_width(380)
+    med_stack = chart.plot_holder.content.content.controls[0]
+    cap_line_m, cap_label_m, bars_row_m = med_stack.controls
+    assert med_stack.width == pytest.approx(380)
+    assert bars_row_m.left > 0
+    assert bars_row_m.width == pytest.approx(380 - 2 * bars_row_m.left)
+    assert cap_label_m.right == 0
+    assert cap_line_m.left == 0
+    assert cap_line_m.right == 0
+
+    # 4. Phone width without room for symmetric margins (284px = 390px viewport, and 228px = 320px):
+    #    falls back to full-width bars and moves Cap 50 to the clear left side to avoid overlap.
+    for narrow_width in (284, 228):
+        chart.set_width(narrow_width)
+        narrow_stack = chart.plot_holder.content.content.controls[0]
+        _, cap_label_n, bars_row_n = narrow_stack.controls
+        assert narrow_stack.width == narrow_width
+        assert bars_row_n.width == narrow_width
+        assert bars_row_n.left == 0
+        assert cap_label_n.left == 0
+        assert cap_label_n.right is None
+
+
+def test_review_cards_distinguishes_set_excluded_cards():
+    from learning_app.data.review_service import set_learning_set_include_in_reviews
+
+    _seed_sets()
+    set_learning_set_include_in_reviews("Words_words.csv", False)
+
+    screen = ReviewCardsControl()
+
+    # Excluded sets are hidden by default
+    assert screen.hide_excluded_sets is True
+    assert screen.hide_excluded_sets_switch.value is True
+    assert screen.excluded_sets_row.visible is True
+    assert screen.hide_excluded_sets_label.value == "Hide excluded sets (1)"
+    assert len(screen._filtered_cards) == 1
+    assert all(item.set_included for item in screen._filtered_cards)
+    assert screen.subtitle.value == "1 flashcard"
+
+    # Due today tab hides the toggle row since excluded sets are never due
+    screen.filter_chips["due"].on_select(SimpleNamespace())
+    assert screen.excluded_sets_row.visible is False
+
+    # Back to In reviews, turning Hide excluded sets OFF reveals the excluded-set cards
+    screen.filter_chips["active"].on_select(SimpleNamespace())
+    assert screen.excluded_sets_row.visible is True
+    screen.hide_excluded_sets_switch.value = False
+    screen.on_hide_excluded_sets_change(
+        SimpleNamespace(control=screen.hide_excluded_sets_switch)
+    )
+    assert screen.hide_excluded_sets is False
+    assert screen.subtitle.value == "2 flashcards"
+
+    by_set_included: dict[bool, list[ft.Card]] = {True: [], False: []}
+    for card_ctrl, item in zip(screen.cards_list_view.controls, screen._filtered_cards):
+        by_set_included[item.set_included].append(card_ctrl)
+
+    assert by_set_included[True], "Expected at least one card from an included set"
+    assert by_set_included[False], "Expected at least one card from an excluded set"
+
+    included_card = by_set_included[True][0]
+    excluded_card = by_set_included[False][0]
+
+    # Included card stays standard elevated card with plain Text title
+    assert included_card.shape is None
+    assert included_card.bgcolor is None
+    assert isinstance(included_card.content.title, ft.Text)
+
+    # Set-excluded card is flat, outlined, tinted, dimmed, and shows a clear Set excluded badge
+    assert excluded_card.elevation == 0
+    assert excluded_card.bgcolor is not None
+    assert isinstance(excluded_card.shape, ft.RoundedRectangleBorder)
+    assert isinstance(excluded_card.content.title, ft.Column)
+    header_row = excluded_card.content.title.controls[0]
+    badge_row = header_row.controls[0].content
+    assert any(
+        isinstance(ctrl, ft.Text) and ctrl.value == "Set excluded"
+        for ctrl in badge_row.controls
+    )
+    assert any(
+        isinstance(ctrl, ft.Text) and ctrl.value == "Not in reviews"
+        for ctrl in header_row.controls
+    )
+    assert excluded_card.content.subtitle.color is not None
+    assert excluded_card.content.trailing.icon_color is not None
+
+    # Excluding all sets while Hide excluded sets is ON shows a clear empty-state message
+    set_learning_set_include_in_reviews("Defs_definitions.csv", False)
+    screen.on_excluded_sets_row_click()
+    assert screen.hide_excluded_sets is True
+    screen.refresh_content()
+    assert screen._filtered_cards == []
+    assert screen.cards_list_view.controls[0].content.value == (
+        "All flashcards in this view belong to excluded sets."
+    )

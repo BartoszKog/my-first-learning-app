@@ -100,9 +100,27 @@ class ReviewStatsControl(RoutableScreenMixin, ft.Column):
             vertical_alignment=ft.CrossAxisAlignment.CENTER,
         )
 
-        self.current_streak_value = ft.Text("0d", size=18, weight=ft.FontWeight.BOLD)
-        self.longest_streak_value = ft.Text("0d", size=18, weight=ft.FontWeight.BOLD)
-        self.active_days_value = ft.Text("0 / 30", size=18, weight=ft.FontWeight.BOLD)
+        self.current_streak_value = ft.Text(
+            "0d",
+            size=18,
+            weight=ft.FontWeight.BOLD,
+            max_lines=1,
+            no_wrap=True,
+        )
+        self.longest_streak_value = ft.Text(
+            "0d",
+            size=18,
+            weight=ft.FontWeight.BOLD,
+            max_lines=1,
+            no_wrap=True,
+        )
+        self.active_days_value = ft.Text(
+            "0 / 30",
+            size=18,
+            weight=ft.FontWeight.BOLD,
+            max_lines=1,
+            no_wrap=True,
+        )
         self.consistency_tiles_row = ft.Row(
             [
                 _metric_tile(self.current_streak_value, "Current streak"),
@@ -208,6 +226,10 @@ class ReviewStatsControl(RoutableScreenMixin, ft.Column):
             card.width = width
             card.content.width = inner
 
+        metric_size = 16 if inner < 290 else 18
+        self.current_streak_value.size = metric_size
+        self.longest_streak_value.size = metric_size
+        self.active_days_value.size = metric_size
         self.consistency_tiles_row.width = inner
         self.consistency_card.content.controls[1].width = inner
         self.heatmap_chart.set_width(inner)

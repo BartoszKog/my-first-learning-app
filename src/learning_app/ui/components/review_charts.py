@@ -254,18 +254,11 @@ class WeeklyReviewBarChart(ft.Column):
             36.0,
             len(cap_label) * self._CAP_LABEL_CHAR_PX + self._CAP_TAIL_PADDING_PX,
         )
-        if self._chart_width >= self._MAX_PLOT_WIDTH + 2.0 * cap_tail_needed:
-            return self._MAX_PLOT_WIDTH, cap_tail_needed, cap_tail_needed
-        if self._chart_width >= self._MAX_PLOT_WIDTH + cap_tail_needed:
-            left_balance = min(
-                cap_tail_needed,
-                max(0.0, self._chart_width - self._MAX_PLOT_WIDTH - cap_tail_needed),
-            )
-            return self._MAX_PLOT_WIDTH, left_balance, cap_tail_needed
-
         min_bars_width = max(120.0, bar_count * self._MIN_SLOT_WIDTH_FOR_CAP_TAIL)
-        if self._chart_width >= min_bars_width + cap_tail_needed:
-            return self._chart_width - cap_tail_needed, 0.0, cap_tail_needed
+        available_bars = self._chart_width - 2.0 * cap_tail_needed
+        if available_bars >= min_bars_width:
+            bars_width = min(self._MAX_PLOT_WIDTH, available_bars)
+            return bars_width, cap_tail_needed, cap_tail_needed
 
         return base_width, 0.0, 0.0
 

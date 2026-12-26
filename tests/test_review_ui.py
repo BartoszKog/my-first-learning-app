@@ -1301,7 +1301,7 @@ def test_weekly_chart_cap_line_only_in_new_review_mode_and_extends_without_overl
     assert ratings_stack.width == WeeklyReviewBarChart._MAX_PLOT_WIDTH
 
     # 2. New / Review mode on desktop (600px): shows Cap 50 extended past the right bar
-    #    with symmetric left balance so the bar area stays centered.
+    #    with equal symmetric left margin so the bar area stays centered.
     chart.set_mode(WeeklyReviewBarChart.MODE_TYPE)
     wide_stack = chart.plot_holder.content.content.controls[0]
     assert len(wide_stack.controls) == 3
@@ -1310,27 +1310,30 @@ def test_weekly_chart_cap_line_only_in_new_review_mode_and_extends_without_overl
     assert cap_label_box.right == 0
     assert bars_row.width == WeeklyReviewBarChart._MAX_PLOT_WIDTH
     assert bars_row.left > 0
-    assert wide_stack.width > bars_row.width + bars_row.left
+    assert wide_stack.width == pytest.approx(bars_row.width + 2 * bars_row.left)
     assert cap_line.left == bars_row.left
     assert cap_line.right == 0
 
-    # 3. Medium mobile width (290px): extends cap line to the right without compressing bars too far
-    chart.set_width(290)
+    # 3. Medium width with room for symmetric margins (380px): keeps equal left/right margins
+    chart.set_width(380)
     med_stack = chart.plot_holder.content.content.controls[0]
     cap_line_m, cap_label_m, bars_row_m = med_stack.controls
-    assert bars_row_m.left == 0
-    assert med_stack.width == 290
-    assert bars_row_m.width < med_stack.width
+    assert med_stack.width == pytest.approx(380)
+    assert bars_row_m.left > 0
+    assert bars_row_m.width == pytest.approx(380 - 2 * bars_row_m.left)
     assert cap_label_m.right == 0
+    assert cap_line_m.left == bars_row_m.left
     assert cap_line_m.right == 0
 
-    # 4. Very narrow phone width (228px, 320px viewport): no horizontal room for tail,
-    #    so Cap 50 avoids colliding with the tall Tomorrow bar by moving to the clear left side.
-    chart.set_width(228)
-    narrow_stack = chart.plot_holder.content.content.controls[0]
-    _, cap_label_n, bars_row_n = narrow_stack.controls
-    assert narrow_stack.width == 228
-    assert bars_row_n.width == 228
-    assert cap_label_n.left == 0
-    assert cap_label_n.right is None
+    # 4. Phone width without room for symmetric margins (284px = 390px viewport, and 228px = 320px):
+    #    falls back to full-width bars and moves Cap 50 to the clear left side to avoid overlap.
+    for narrow_width in (284, 228):
+        chart.set_width(narrow_width)
+        narrow_stack = chart.plot_holder.content.content.controls[0]
+        _, cap_label_n, bars_row_n = narrow_stack.controls
+        assert narrow_stack.width == narrow_width
+        assert bars_row_n.width == narrow_width
+        assert bars_row_n.left == 0
+        assert cap_label_n.left == 0
+        assert cap_label_n.right is None
 

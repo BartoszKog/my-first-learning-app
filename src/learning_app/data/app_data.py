@@ -9,7 +9,8 @@ graded card back by its id.
 
 import os
 import random as rd
-from datetime import UTC, datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
+from typing import ClassVar
 
 import pandas as pd
 
@@ -30,7 +31,7 @@ from learning_app.data.file_path_manager import FilePathManager
 from learning_app.data.set_naming import (
     SET_SUFFIX_DEFINITIONS,
     SET_SUFFIX_WORDS,
-    sanitize_file_name as sanitize_file_name,
+    sanitize_file_name,  # noqa: F401
 )
 
 _SET_OVERRIDE_COLUMNS = [
@@ -96,7 +97,7 @@ def ensure_files_catalog_columns(df: pd.DataFrame | None = None, *, persist: boo
         df = read_catalog_csv(files_data_path)
 
     changed = False
-    base_created = datetime(2000, 1, 1, tzinfo=timezone.utc)
+    base_created = datetime(2000, 1, 1, tzinfo=UTC)
 
     if FilesColumns.CREATED_AT.value not in df.columns:
         df[FilesColumns.CREATED_AT.value] = [
@@ -210,7 +211,7 @@ def get_kind_of_file_and_validate(file_name: str) -> str:
     elif file_name.endswith(SET_SUFFIX_DEFINITIONS):
         return "definitions"
     else:
-        raise Exception("The file_name must end with _words.csv or _definitions.csv.")
+        raise ValueError("The file_name must end with _words.csv or _definitions.csv.")
 
 
 def _stringify_content_cell(value):
@@ -590,7 +591,7 @@ class AppData:
         kind: ``\"words\"`` or ``\"definitions\"``.
     """
 
-    last_group_of_indexes = []
+    last_group_of_indexes: ClassVar[list] = []
 
     def __init__(self, file_name: str):
         """Load ``file_name`` and prepare the first practice group.
@@ -600,7 +601,7 @@ class AppData:
                 ``_definitions.csv``.
 
         Raises:
-            Exception: If the kind suffix is invalid.
+            ValueError: If the kind suffix is invalid.
             AssertionError: If required content or statistics columns are
                 missing.
         """
@@ -624,7 +625,7 @@ class AppData:
         ]
 
         if self.kind not in ["words", "definitions"]:
-            raise Exception("The kind must be 'words' or 'definitions'.")
+            raise ValueError("The kind must be 'words' or 'definitions'.")
 
         if self.kind == "words":
             assert PartsOfSpeech.VERB.value in self.words.columns and \
@@ -975,10 +976,7 @@ class AppData:
 
     def are_all_words_learned(self) -> bool:
         """Return whether every row is in the fully learned state."""
-        if self.number_of_known_words() == self.number_of_all_words():
-            return True
-        else:
-            return False
+        return self.number_of_known_words() == self.number_of_all_words()
 
     def refresh(self) -> None:
         """Reload the set from the database into ``words``."""
@@ -1003,10 +1001,10 @@ class AppData:
         """Return content column names that are empty on the current words row.
 
         Raises:
-            Exception: If the loaded set is not a words set.
+            ValueError: If the loaded set is not a words set.
         """
         if self.kind != "words":
-            raise Exception("This method is only for the 'words' kind.")
+            raise ValueError("This method is only for the 'words' kind.")
 
         hidden = self._hidden_columns()
         return [

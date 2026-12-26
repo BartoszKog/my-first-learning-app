@@ -218,7 +218,15 @@ class CSVProcessor:
                 df = read_set_csv(file_path, index_col=0)
             else:
                 df = read_set_csv(file_path, index_col=None)
-        except Exception:
+        except (
+            OSError,
+            pd.errors.ParserError,
+            pd.errors.EmptyDataError,
+            UnicodeError,
+            ValueError,
+            KeyError,
+            IndexError,
+        ):
             # If that fails, load without setting an index
             df = read_set_csv(file_path, index_col=None)
 
@@ -488,7 +496,13 @@ class CSVProcessor:
             except FileNotFoundError:
                 errors.append(Errors.FILE_NOT_FOUND.value)
                 is_valid = False
-            except Exception:
+            except (
+                OSError,
+                pd.errors.ParserError,
+                pd.errors.EmptyDataError,
+                UnicodeError,
+                ValueError,
+            ):
                 errors.append(Errors.ERROR_LOADING_FILE.value)
                 is_valid = False
 
@@ -502,7 +516,7 @@ class CSVProcessor:
             else:
                 try:
                     df.set_index(first_col, inplace=True)
-                except Exception:
+                except (KeyError, ValueError, TypeError):
                     warnings.append(Warnings.FIRST_COLUMN_NOT_INDEX.value)
                     requires_specific_actions = True
 
@@ -650,8 +664,14 @@ class CSVProcessor:
             with py_warnings.catch_warnings():
                 py_warnings.simplefilter("ignore", pd.errors.ParserWarning)
                 files_data = read_catalog_csv(files_data_path)
-        except Exception as e:
-            errors.append(f"Error loading files.csv: {str(e)}")
+        except (
+            OSError,
+            pd.errors.ParserError,
+            pd.errors.EmptyDataError,
+            UnicodeError,
+            ValueError,
+        ) as e:
+            errors.append(f"Error loading files.csv: {e!s}")
             is_valid = False
             return {
                 "errors": errors,
@@ -768,19 +788,23 @@ class CSVProcessor:
 
             errors = validation_result["errors"]
             # Remove rows with empty file names or titles
-            if recovered_from_parse_error or any("Found empty file names" in error for error in errors):
-                if FilesColumns.FILE_NAME.value in files_data.columns:
-                    before = len(files_data)
-                    files_data = files_data.dropna(subset=[FilesColumns.FILE_NAME.value])
-                    if len(files_data) != before:
-                        repair_actions.append("Removed entries with empty file names")
+            if (
+                recovered_from_parse_error
+                or any("Found empty file names" in error for error in errors)
+            ) and FilesColumns.FILE_NAME.value in files_data.columns:
+                before = len(files_data)
+                files_data = files_data.dropna(subset=[FilesColumns.FILE_NAME.value])
+                if len(files_data) != before:
+                    repair_actions.append("Removed entries with empty file names")
 
-            if recovered_from_parse_error or any("Found empty titles" in error for error in errors):
-                if FilesColumns.TITLE.value in files_data.columns:
-                    before = len(files_data)
-                    files_data = files_data.dropna(subset=[FilesColumns.TITLE.value])
-                    if len(files_data) != before:
-                        repair_actions.append("Removed entries with empty titles")
+            if (
+                recovered_from_parse_error
+                or any("Found empty titles" in error for error in errors)
+            ) and FilesColumns.TITLE.value in files_data.columns:
+                before = len(files_data)
+                files_data = files_data.dropna(subset=[FilesColumns.TITLE.value])
+                if len(files_data) != before:
+                    repair_actions.append("Removed entries with empty titles")
 
             filled_empty_subtitles = False
             if FilesColumns.SUBTITLE.value in files_data.columns:
@@ -793,12 +817,14 @@ class CSVProcessor:
                     filled_empty_subtitles = True
 
             # Remove duplicates
-            if recovered_from_parse_error or any("Found duplicate file names" in error for error in errors):
-                if FilesColumns.FILE_NAME.value in files_data.columns:
-                    before = len(files_data)
-                    files_data = files_data.drop_duplicates(subset=[FilesColumns.FILE_NAME.value], keep="first")
-                    if len(files_data) != before:
-                        repair_actions.append("Removed duplicate file entries")
+            if (
+                recovered_from_parse_error
+                or any("Found duplicate file names" in error for error in errors)
+            ) and FilesColumns.FILE_NAME.value in files_data.columns:
+                before = len(files_data)
+                files_data = files_data.drop_duplicates(subset=[FilesColumns.FILE_NAME.value], keep="first")
+                if len(files_data) != before:
+                    repair_actions.append("Removed duplicate file entries")
 
             # Remove entries with invalid file names
             invalid_names = [
@@ -834,7 +860,7 @@ class CSVProcessor:
 
             return {
                 "repair_actions": repair_actions,
-                "success": True if repair_actions else False,
+                "success": bool(repair_actions),
             }
 
         return {

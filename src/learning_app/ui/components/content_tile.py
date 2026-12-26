@@ -332,10 +332,10 @@ class ContentTile(ft.Card):
             else:
                 message = f"Successfully exported set '{self.title}' to {destination_path}."
             page.show_dialog(ft.SnackBar(ft.Text(message)))
-        except Exception as ex:
+        except (OSError, RuntimeError, ValueError) as ex:
             create_alert_dialog(
                 page=page,
                 title="Export error",
-                content=f"Failed to export file:\n{str(ex)}",
+                content=f"Failed to export file:\n{ex!s}",
                 close_button_text="OK",
             )

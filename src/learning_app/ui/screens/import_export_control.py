@@ -189,7 +189,11 @@ class ImportExportControl(RoutableScreenMixin, ft.Container):
         self.tiles_of_sets.apply_flex_layout(metrics)
         self.__show_search_button(self.tabs.selected_index == 1)
 
-    def __make_layout_for_chosen_file(self, selected_file: str = None, selected_file_path: str = None):
+    def __make_layout_for_chosen_file(
+        self,
+        selected_file: str | None = None,
+        selected_file_path: str | None = None,
+    ):
         # assert that shows invalid call of the method
         # when selected_file is not None, selected_file_path must be not None too
         assert selected_file is None or selected_file_path is not None, "selected_file_path must be not None when selected_file is not None"

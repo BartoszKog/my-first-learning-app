@@ -1,4 +1,5 @@
 import flet as ft
+from sqlalchemy.exc import SQLAlchemyError
 
 from learning_app.data.app_data import (
     delate_set,
@@ -332,7 +333,13 @@ class ContentTile(ft.Card):
             else:
                 message = f"Successfully exported set '{self.title}' to {destination_path}."
             page.show_dialog(ft.SnackBar(ft.Text(message)))
-        except (OSError, RuntimeError, ValueError) as ex:
+        except (
+            ft.FletException,
+            SQLAlchemyError,
+            OSError,
+            RuntimeError,
+            ValueError,
+        ) as ex:
             create_alert_dialog(
                 page=page,
                 title="Export error",

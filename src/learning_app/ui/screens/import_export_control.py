@@ -114,6 +114,7 @@ class ImportExportControl(RoutableScreenMixin, ft.Container):
             BodyRegistry.set_export(self.tiles_of_sets)
         else:
             self.tiles_of_sets = BodyRegistry.get_export()
+            self.tiles_of_sets.refresh_content()
 
         self.export_tip = ft.Text("Choose a set to export.")
         self.export_controls = ft.Column(
@@ -338,6 +339,7 @@ class ImportExportControl(RoutableScreenMixin, ft.Container):
     def __layout_after_adding_set(self):
         self.chosen_file = None
         self.chosen_file_path = None
+        self.tiles_of_sets.refresh_content()
         self.__make_layout_before_chosen_file()
         self.__android_center_import_controls_alignment()
         self.page.show_dialog(ft.SnackBar(ft.Text("Set has been added successfully.")))

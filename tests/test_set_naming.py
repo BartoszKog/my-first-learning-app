@@ -354,3 +354,83 @@ async def test_import_export_pick_csv_populates_title_preserving_case_and_spaces
     await control._ImportExportControl__pick_csv_file()
 
     assert control.title_field.value == "English B2 EN-PL"
+
+
+async def test_export_tab_reuses_and_refreshes_cached_tiles_after_rename(
+    monkeypatch: pytest.MonkeyPatch,
+):
+    from learning_app.data.app_data import update_set_metadata
+    from learning_app.ui.body_registry import BodyRegistry
+
+    frame = pd.DataFrame(
+        {
+            "definition": ["a feline"],
+            "word": ["cat"],
+            "correct_answers": [0],
+            "good_answer": [False],
+            "good_answers_in_a_row": [False],
+            "word_to_learn": [False],
+        }
+    )
+    save_set(frame, "oldname_definitions.csv")
+    add_new_file("oldname_definitions.csv", "Old name", "")
+
+    monkeypatch.setattr(AppSession, "_page", SimpleNamespace(width=800, height=600, update=lambda: None))
+    monkeypatch.setattr(BodyRegistry, "_export", None)
+
+    first_visit = ImportExportControl()
+    first_tiles = [c for c in first_visit.tiles_of_sets.list_view.controls if isinstance(c, ContentTile)]
+    assert [tile.title for tile in first_tiles] == ["Old name"]
+
+    update_set_metadata("oldname_definitions.csv", "English B2 EN-PL", "")
+
+    second_visit = ImportExportControl()
+    assert second_visit.tiles_of_sets is first_visit.tiles_of_sets
+    refreshed_tiles = [c for c in second_visit.tiles_of_sets.list_view.controls if isinstance(c, ContentTile)]
+    assert [tile.title for tile in refreshed_tiles] == ["English B2 EN-PL"]
+
+    recorded: dict[str, object] = {}
+
+    class FakePicker:
+        async def save_file(self, **kwargs):
+            recorded.update(kwargs)
+            return "/tmp/English B2 EN-PL_definitions.csv"
+
+    monkeypatch.setattr(AppSession, "get_export_csv_picker", classmethod(lambda cls: FakePicker()))
+    page = SimpleNamespace(web=False, show_dialog=lambda _dialog: None)
+    await refreshed_tiles[0]._export_file(page)
+
+    assert recorded["file_name"] == "English B2 EN-PL_definitions.csv"
+
+
+async def test_content_tile_export_catches_flet_exception(
+    monkeypatch: pytest.MonkeyPatch,
+):
+    import flet as ft
+
+    frame = pd.DataFrame(
+        {
+            "definition": ["a feline"],
+            "word": ["cat"],
+            "correct_answers": [0],
+            "good_answer": [False],
+            "good_answers_in_a_row": [False],
+            "word_to_learn": [False],
+        }
+    )
+    save_set(frame, "broken_definitions.csv")
+    add_new_file("broken_definitions.csv", "Demo EN-PL", "")
+
+    class FailingPicker:
+        async def save_file(self, **kwargs):
+            raise ft.FletException("picker unavailable")
+
+    monkeypatch.setattr(AppSession, "get_export_csv_picker", classmethod(lambda cls: FailingPicker()))
+
+    shown_dialogs = []
+    page = SimpleNamespace(web=False, show_dialog=shown_dialogs.append, pop_dialog=lambda: None)
+    tile = ContentTile("broken_definitions.csv", "Demo EN-PL", "", export_mode=True)
+    await tile._export_file(page)
+
+    assert len(shown_dialogs) == 1
+    assert "picker unavailable" in shown_dialogs[0].content.value

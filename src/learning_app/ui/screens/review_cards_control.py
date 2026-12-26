@@ -12,6 +12,7 @@ from learning_app.data.review_service import (
     set_card_review_excluded,
 )
 from learning_app.ui.app_session import AppSession
+from learning_app.ui.app_theme import AppTheme
 from learning_app.ui.keyboard_shortcuts import pop_ctrl_b_action, push_ctrl_b_action
 from learning_app.ui.layout_host import control_is_on_page
 from learning_app.ui.layout_metrics import LayoutMetrics
@@ -225,10 +226,55 @@ class ReviewCardsControl(RoutableScreenMixin, ft.Column):
         self._sync_show_more_control(self.cards_list_view.controls)
         self.update_if_mounted()
 
+    @staticmethod
+    def _build_set_excluded_header(warn_color: str, *, dark: bool) -> ft.Row:
+        badge = ft.Container(
+            content=ft.Row(
+                [
+                    ft.Icon(
+                        ft.Icons.FOLDER_OFF_OUTLINED,
+                        size=12,
+                        color=warn_color,
+                    ),
+                    ft.Text(
+                        "Set excluded",
+                        size=11,
+                        weight=ft.FontWeight.W_600,
+                        color=warn_color,
+                        no_wrap=True,
+                    ),
+                ],
+                spacing=4,
+                tight=True,
+                vertical_alignment=ft.CrossAxisAlignment.CENTER,
+            ),
+            padding=ft.Padding.symmetric(horizontal=7, vertical=2),
+            border_radius=12,
+            bgcolor=ft.Colors.with_opacity(0.14 if dark else 0.10, warn_color),
+            border=ft.Border.all(
+                1, ft.Colors.with_opacity(0.45 if dark else 0.35, warn_color)
+            ),
+        )
+        note = ft.Text(
+            "Not in reviews",
+            size=11,
+            color=_MUTED_COLOR,
+            no_wrap=True,
+        )
+        return ft.Row(
+            [badge, note],
+            wrap=True,
+            spacing=6,
+            run_spacing=2,
+            vertical_alignment=ft.CrossAxisAlignment.CENTER,
+        )
+
     def _build_managed_card_tile(self, card: ManagedReviewCard) -> ft.Card:
+        is_set_excluded = not card.set_included
+        dark = AppTheme.is_dark_mode()
+        warn_color = ft.Colors.AMBER_300 if dark else ft.Colors.ORANGE_800
+
         status_parts = [card.set_title]
-        if not card.set_included:
-            status_parts.append("Set excluded")
         if card.excluded:
             status_parts.append("Removed from reviews")
         elif not card.is_enrolled:
@@ -245,25 +291,73 @@ class ReviewCardsControl(RoutableScreenMixin, ft.Column):
             action_button = ft.IconButton(
                 icon=ft.Icons.RESTORE,
                 tooltip="Restore to daily reviews",
+                icon_color=_MUTED_COLOR if is_set_excluded else None,
                 on_click=self._make_toggle_excluded_handler(card.card_id, False),
             )
         else:
             action_button = ft.IconButton(
                 icon=ft.Icons.REMOVE_CIRCLE_OUTLINE,
                 tooltip="Remove from daily reviews",
+                icon_color=_MUTED_COLOR if is_set_excluded else None,
                 on_click=self._make_toggle_excluded_handler(card.card_id, True),
+            )
+
+        title_text = ft.Text(
+            card.primary_text or "(empty)",
+            weight=ft.FontWeight.W_600,
+            color=(
+                (ft.Colors.BLUE_GREY_300 if dark else ft.Colors.BLUE_GREY_600)
+                if is_set_excluded
+                else None
+            ),
+        )
+        title_control: ft.Control = (
+            ft.Column(
+                [
+                    self._build_set_excluded_header(warn_color, dark=dark),
+                    title_text,
+                ],
+                spacing=4,
+                tight=True,
+            )
+            if is_set_excluded
+            else title_text
+        )
+        subtitle_text = ft.Text(
+            "\n".join(subtitle_lines),
+            size=12,
+            color=(
+                (ft.Colors.BLUE_GREY_400 if dark else ft.Colors.BLUE_GREY_500)
+                if is_set_excluded
+                else None
+            ),
+        )
+
+        card_kwargs: dict[str, object] = {}
+        if is_set_excluded:
+            card_kwargs["elevation"] = 0
+            card_kwargs["bgcolor"] = ft.Colors.with_opacity(
+                0.06 if dark else 0.05, warn_color
+            )
+            card_kwargs["shape"] = ft.RoundedRectangleBorder(
+                radius=12,
+                side=ft.BorderSide(
+                    1.2,
+                    ft.Colors.with_opacity(0.45 if dark else 0.40, warn_color),
+                ),
             )
 
         return ft.Card(
             key=card.card_id,
             content=ft.ListTile(
-                title=ft.Text(card.primary_text or "(empty)", weight=ft.FontWeight.W_600),
-                subtitle=ft.Text("\n".join(subtitle_lines), size=12),
+                title=title_control,
+                subtitle=subtitle_text,
                 trailing=action_button,
-                content_padding=ft.Padding.only(left=12, right=4, top=2, bottom=2),
+                content_padding=ft.Padding.only(left=12, right=4, top=4 if is_set_excluded else 2, bottom=4 if is_set_excluded else 2),
                 dense=True,
             ),
             margin=0,
+            **card_kwargs,
         )
 
     def _make_toggle_excluded_handler(self, card_id: str, excluded: bool):

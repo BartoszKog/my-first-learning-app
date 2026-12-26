@@ -1337,3 +1337,43 @@ def test_weekly_chart_cap_line_only_in_new_review_mode_and_extends_without_overl
         assert cap_label_n.left == 0
         assert cap_label_n.right is None
 
+
+def test_review_cards_distinguishes_set_excluded_cards():
+    from learning_app.data.review_service import set_learning_set_include_in_reviews
+
+    _seed_sets()
+    set_learning_set_include_in_reviews("Words_words.csv", False)
+
+    screen = ReviewCardsControl()
+    by_set_included: dict[bool, list[ft.Card]] = {True: [], False: []}
+    for card_ctrl, item in zip(screen.cards_list_view.controls, screen._filtered_cards):
+        by_set_included[item.set_included].append(card_ctrl)
+
+    assert by_set_included[True], "Expected at least one card from an included set"
+    assert by_set_included[False], "Expected at least one card from an excluded set"
+
+    included_card = by_set_included[True][0]
+    excluded_card = by_set_included[False][0]
+
+    # Included card stays standard elevated card with plain Text title
+    assert included_card.shape is None
+    assert included_card.bgcolor is None
+    assert isinstance(included_card.content.title, ft.Text)
+
+    # Set-excluded card is flat, outlined, tinted, dimmed, and shows a clear Set excluded badge
+    assert excluded_card.elevation == 0
+    assert excluded_card.bgcolor is not None
+    assert isinstance(excluded_card.shape, ft.RoundedRectangleBorder)
+    assert isinstance(excluded_card.content.title, ft.Column)
+    header_row = excluded_card.content.title.controls[0]
+    badge_row = header_row.controls[0].content
+    assert any(
+        isinstance(ctrl, ft.Text) and ctrl.value == "Set excluded"
+        for ctrl in badge_row.controls
+    )
+    assert any(
+        isinstance(ctrl, ft.Text) and ctrl.value == "Not in reviews"
+        for ctrl in header_row.controls
+    )
+    assert excluded_card.content.subtitle.color is not None
+    assert excluded_card.content.trailing.icon_color is not None

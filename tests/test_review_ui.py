@@ -1345,6 +1345,30 @@ def test_review_cards_distinguishes_set_excluded_cards():
     set_learning_set_include_in_reviews("Words_words.csv", False)
 
     screen = ReviewCardsControl()
+
+    # Excluded sets are hidden by default
+    assert screen.hide_excluded_sets is True
+    assert screen.hide_excluded_sets_switch.value is True
+    assert screen.excluded_sets_row.visible is True
+    assert screen.hide_excluded_sets_label.value == "Hide excluded sets (1)"
+    assert len(screen._filtered_cards) == 1
+    assert all(item.set_included for item in screen._filtered_cards)
+    assert screen.subtitle.value == "1 flashcard"
+
+    # Due today tab hides the toggle row since excluded sets are never due
+    screen.filter_chips["due"].on_select(SimpleNamespace())
+    assert screen.excluded_sets_row.visible is False
+
+    # Back to In reviews, turning Hide excluded sets OFF reveals the excluded-set cards
+    screen.filter_chips["active"].on_select(SimpleNamespace())
+    assert screen.excluded_sets_row.visible is True
+    screen.hide_excluded_sets_switch.value = False
+    screen.on_hide_excluded_sets_change(
+        SimpleNamespace(control=screen.hide_excluded_sets_switch)
+    )
+    assert screen.hide_excluded_sets is False
+    assert screen.subtitle.value == "2 flashcards"
+
     by_set_included: dict[bool, list[ft.Card]] = {True: [], False: []}
     for card_ctrl, item in zip(screen.cards_list_view.controls, screen._filtered_cards):
         by_set_included[item.set_included].append(card_ctrl)
@@ -1377,3 +1401,13 @@ def test_review_cards_distinguishes_set_excluded_cards():
     )
     assert excluded_card.content.subtitle.color is not None
     assert excluded_card.content.trailing.icon_color is not None
+
+    # Excluding all sets while Hide excluded sets is ON shows a clear empty-state message
+    set_learning_set_include_in_reviews("Defs_definitions.csv", False)
+    screen.on_excluded_sets_row_click()
+    assert screen.hide_excluded_sets is True
+    screen.refresh_content()
+    assert screen._filtered_cards == []
+    assert screen.cards_list_view.controls[0].content.value == (
+        "All flashcards in this view belong to excluded sets."
+    )

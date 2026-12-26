@@ -517,3 +517,42 @@ async def test_settings_review_limit_warning_updates_on_sliders_and_restore_defa
     assert "30" in screen.review_limit_warning_text.value
     assert "10" in screen.review_limit_warning_text.value
 
+
+def test_settings_daily_limit_handlers_clamp_out_of_range_values(
+    restore_settings_preferences, monkeypatch
+):
+    from learning_app.ui.screens.settings_control import SettingsControl
+
+    _patch_storage(monkeypatch)
+    _apply_saved_defaults()
+    page, _view = _page(ft.ThemeMode.DARK)
+    page.run_task = lambda fn, *args: None
+    screen = SettingsControl(page)
+
+    screen.on_daily_new_limit_change(-5)
+    assert ReviewPreferences.daily_new_limit == ReviewPreferences.DAILY_NEW_LIMIT_MIN
+    assert screen.daily_new_limit_slider.slider.value == ReviewPreferences.DAILY_NEW_LIMIT_MIN
+
+    screen.on_daily_new_limit_change(999)
+    assert ReviewPreferences.daily_new_limit == ReviewPreferences.DAILY_NEW_LIMIT_MAX
+    assert screen.daily_new_limit_slider.slider.value == ReviewPreferences.DAILY_NEW_LIMIT_MAX
+
+    screen.on_daily_review_limit_change(0)
+    assert ReviewPreferences.daily_review_limit == ReviewPreferences.DAILY_REVIEW_LIMIT_MIN
+    assert (
+        screen.daily_review_limit_slider.slider.value
+        == ReviewPreferences.DAILY_REVIEW_LIMIT_MIN
+    )
+    assert screen.review_limit_warning_text.visible is True
+    assert "50" in screen.review_limit_warning_text.value
+    assert "10" in screen.review_limit_warning_text.value
+
+    screen.on_daily_review_limit_change(500)
+    assert ReviewPreferences.daily_review_limit == ReviewPreferences.DAILY_REVIEW_LIMIT_MAX
+    assert (
+        screen.daily_review_limit_slider.slider.value
+        == ReviewPreferences.DAILY_REVIEW_LIMIT_MAX
+    )
+    assert screen.review_limit_warning_text.visible is False
+
+

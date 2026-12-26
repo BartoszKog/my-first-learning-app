@@ -1,18 +1,24 @@
 from dataclasses import dataclass
 
 import flet as ft
+from pandas.errors import EmptyDataError, ParserError
+from sqlalchemy.exc import SQLAlchemyError
 
 from learning_app.data.demo_sets import install_demo_sets
+from learning_app.ui.app_theme import AppTheme
 from learning_app.ui.body_registry import BodyRegistry
 from learning_app.ui.layout_host import control_is_on_page
 from learning_app.ui.layout_metrics import LayoutMetrics
-from learning_app.ui.app_theme import AppTheme
+from learning_app.ui.learn_preferences import EXAMPLE_MODE_OPTIONS, LearnPreferences
 from learning_app.ui.page_functions import create_alert_dialog
 from learning_app.ui.preferences import get_shared_preferences
-from learning_app.ui.learn_preferences import EXAMPLE_MODE_OPTIONS, LearnPreferences
 from learning_app.ui.review_preferences import ReviewPreferences
 from learning_app.ui.routable_screen import RoutableScreenMixin
-from learning_app.ui.tts_preferences import DEFAULT_LANGUAGE, TTS_LANGUAGES, TtsPreferences
+from learning_app.ui.tts_preferences import (
+    DEFAULT_LANGUAGE,
+    TTS_LANGUAGES,
+    TtsPreferences,
+)
 
 _PREVIEW_LABEL_COLOR = ft.Colors.BLUE_GREY_500
 # Same outline as word-list "To learn" cards — visible on dark backgrounds.
@@ -138,19 +144,19 @@ class BackgroundShadeSlider(ft.Column):
     the active mode's slider and color keys.
     """
 
-    DARK_THEME_COLORS = [
+    DARK_THEME_COLORS = (
         "#000000",   # 1 — AMOLED
         "#0F0F0F",   # 2
         "#171717",   # 3
         "#1F1F1F",   # 4
-    ]
+    )
 
-    LIGHT_THEME_COLORS = [
+    LIGHT_THEME_COLORS = (
         ft.Colors.WHITE,
         ft.Colors.SURFACE,
         ft.Colors.BLUE_GREY_50,
         ft.Colors.BLUE_50,
-    ]
+    )
 
     def __init__(self, label: str, initial_value: int, width: float):
         super().__init__()
@@ -340,7 +346,15 @@ def add_demo_sets(page) -> None:
             close_button_text="OK",
         )
         return
-    except Exception as exc:
+    except (
+        OSError,
+        ValueError,
+        KeyError,
+        RuntimeError,
+        SQLAlchemyError,
+        EmptyDataError,
+        ParserError,
+    ) as exc:
         create_alert_dialog(
             page=page,
             title="Demo sets",
@@ -1036,16 +1050,30 @@ class SettingsControl(RoutableScreenMixin, ft.Column):
             page.run_task(LearnPreferences.save_definitions_queue_size, size)
 
     def on_daily_new_limit_change(self, limit: int):
-        limit = int(limit)
+        limit = ReviewPreferences.parse_daily_new_limit(limit)
         ReviewPreferences.daily_new_limit = limit
+        daily_new = self.daily_new_limit_slider
+        daily_new.slider.value = limit
+        daily_new.label.value = daily_new._format_label(limit)
+        if control_is_on_page(daily_new.slider):
+            daily_new.slider.update()
+        if control_is_on_page(daily_new.label):
+            daily_new.label.update()
         self._refresh_review_limit_warning()
         page = self._get_page()
         if page is not None:
             page.run_task(ReviewPreferences.save_daily_new_limit, limit)
 
     def on_daily_review_limit_change(self, limit: int):
-        limit = int(limit)
+        limit = ReviewPreferences.parse_daily_review_limit(limit)
         ReviewPreferences.daily_review_limit = limit
+        daily_review = self.daily_review_limit_slider
+        daily_review.slider.value = limit
+        daily_review.label.value = daily_review._format_label(limit)
+        if control_is_on_page(daily_review.slider):
+            daily_review.slider.update()
+        if control_is_on_page(daily_review.label):
+            daily_review.label.update()
         self._refresh_review_limit_warning()
         page = self._get_page()
         if page is not None:

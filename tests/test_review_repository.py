@@ -996,4 +996,73 @@ def test_exclude_card_from_review_and_undo_for_enrolled_and_unenrolled_cards():
         assert rev is not None and rev.excluded is False and rev.interval_days == 1
 
 
+def test_list_sets_review_status_counts_preexisting_known_cards_as_active():
+    today = date(2026, 12, 18)
+    rows = [
+        _definition_row(f"known_{i}", f"def_{i}", known=True) for i in range(4)
+    ] + [_definition_row("unlearned", "still learning", known=False)]
+    frame = _create_definitions_set("ActiveMatch_definitions.csv", "ActiveMatch", rows)
+
+    # 1 card graded yesterday (due today), 1 excluded, 2 pre-existing Known without CardReview
+    graded_id = str(frame.loc[0, CARD_ID_COLUMN])
+    excluded_id = str(frame.loc[1, CARD_ID_COLUMN])
+    record_review_grade(
+        graded_id, ReviewRating.GOOD, today=today - timedelta(days=1), is_new_enrollment=True
+    )
+    set_card_review_excluded(excluded_id, True, today=today)
+
+    statuses = {s.file_name: s for s in list_sets_review_status(today=today)}
+    status = statuses["ActiveMatch_definitions.csv"]
+    summary = get_review_dashboard_summary(today=today)
+    stats = get_review_progress_stats(today=today)
+    active_cards = list_review_cards(status="active", today=today)
+
+    # 1 graded + 2 pre-existing Known = 3 active (matching Hub, Stats, and Cards)
+    assert status.enrolled_count == 3
+    assert status.due_count == 1
+    assert status.new_known_count == 2
+    assert status.excluded_count == 1
+    assert summary.total_in_reviews == 3
+    assert stats.maturity.total_active == 3
+    assert len(active_cards) == 3
+
+
+def test_dashboard_summary_total_excluded_respects_scoped_sets():
+    today = date(2026, 12, 18)
+    frame_a = _create_definitions_set(
+        "ScopeA_definitions.csv",
+        "ScopeA",
+        [
+            _definition_row("a_active", "def a1", known=True),
+            _definition_row("a_removed", "def a2", known=True),
+        ],
+    )
+    frame_b = _create_definitions_set(
+        "ScopeB_definitions.csv",
+        "ScopeB",
+        [
+            _definition_row("b_removed_1", "def b1", known=True),
+            _definition_row("b_removed_2", "def b2", known=True),
+        ],
+    )
+
+    set_card_review_excluded(str(frame_a.loc[1, CARD_ID_COLUMN]), True, today=today)
+    set_card_review_excluded(str(frame_b.loc[0, CARD_ID_COLUMN]), True, today=today)
+    set_card_review_excluded(str(frame_b.loc[1, CARD_ID_COLUMN]), True, today=today)
+
+    # Both sets included -> 3 total excluded globally; file_name scopes to that set only
+    all_included = get_review_dashboard_summary(today=today)
+    assert all_included.total_excluded == 3
+    only_a = get_review_dashboard_summary(today=today, file_name="ScopeA_definitions.csv")
+    assert only_a.total_excluded == 1
+    only_b = get_review_dashboard_summary(today=today, file_name="ScopeB_definitions.csv")
+    assert only_b.total_excluded == 2
+
+    # Excluding Set B from daily reviews removes Set B's excluded cards from global summary
+    set_learning_set_include_in_reviews("ScopeB_definitions.csv", False)
+    after_exclude_b = get_review_dashboard_summary(today=today)
+    assert after_exclude_b.total_excluded == 1
+
+
+
 

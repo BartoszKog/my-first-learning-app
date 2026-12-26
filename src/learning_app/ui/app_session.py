@@ -3,7 +3,8 @@
 from __future__ import annotations
 
 import asyncio
-from typing import TYPE_CHECKING
+import inspect
+from typing import TYPE_CHECKING, ClassVar
 
 import flet_audio as fta
 from flet import FilePicker, IconButton, Page
@@ -21,7 +22,7 @@ class AppSession:
     _export_picker_csv: FilePicker | None = None
     _tts_service: TtsService | None = None
     _tts_player: fta.Audio | None = None
-    _tts_retain: list = []
+    _tts_retain: ClassVar[list] = []
     _tts_mounted = False
     _speak_generation = 0
     _playback_done: asyncio.Event | None = None
@@ -200,6 +201,42 @@ class AppSession:
         return services is not None and player in services
 
     @classmethod
+    async def _pause_player(cls, player) -> None:
+        pause = getattr(player, "pause", None)
+        if not callable(pause):
+            return
+        try:
+            result = pause()
+            if inspect.isawaitable(result):
+                await result
+        except (RuntimeError, OSError, asyncio.CancelledError):
+            pass
+
+    @classmethod
+    def cancel_speech(cls) -> None:
+        """Invalidate any in-flight ``speak`` call and pause active playback."""
+        cls._speak_generation += 1
+        if cls._playback_done is not None and not cls._playback_done.is_set():
+            cls._playback_done.set()
+        if cls._src_loaded is not None and not cls._src_loaded.is_set():
+            cls._src_loaded.set()
+        player = cls._tts_player
+        if player is None or not cls._tts_mounted:
+            return
+        pause = getattr(player, "pause", None)
+        if not callable(pause):
+            return
+        page = cls.get_page()
+        if page is not None and hasattr(page, "run_task"):
+            page.run_task(cls._pause_player, player)
+            return
+        try:
+            loop = asyncio.get_running_loop()
+        except RuntimeError:
+            return
+        loop.create_task(cls._pause_player(player))
+
+    @classmethod
     async def speak(cls, text: str, language: str) -> None:
         """Synthesize ``text`` if needed and play every slash-separated member.
 
@@ -213,11 +250,16 @@ class AppSession:
             text: Cell value, possibly containing ``/``.
             language: IETF language tag passed to the TTS provider.
         """
-        paths = await cls.get_tts_service().resolve_paths(text, language)
         cls._speak_generation += 1
         generation = cls._speak_generation
         if cls._playback_done is not None and not cls._playback_done.is_set():
             cls._playback_done.set()
+        if cls._src_loaded is not None and not cls._src_loaded.is_set():
+            cls._src_loaded.set()
+
+        paths = await cls.get_tts_service().resolve_paths(text, language)
+        if generation != cls._speak_generation:
+            return
 
         for path in paths:
             if generation != cls._speak_generation:
@@ -235,9 +277,13 @@ class AppSession:
                         await asyncio.wait_for(cls._src_loaded.wait(), timeout=2)
                     except TimeoutError:
                         pass
+            if generation != cls._speak_generation:
+                return
             if done.is_set():
                 continue
             await player.play()
+            if generation != cls._speak_generation:
+                return
             try:
                 await asyncio.wait_for(done.wait(), timeout=15)
             except TimeoutError:

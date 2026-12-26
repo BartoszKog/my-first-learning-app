@@ -249,3 +249,51 @@ def test_good_gradually_recovers_depressed_ease_factor_up_to_default():
     for expected_ef in (2.4, 2.45, 2.5, 2.5):
         state = schedule_next(state, ReviewRating.GOOD, today).next_state
         assert state.ease_factor == expected_ef
+
+
+def test_reps_one_after_easy_4d_keeps_monotonic_hard_and_smooth_overdue_transition():
+    from datetime import timedelta
+
+    start = date(2026, 12, 16)
+    after_easy = schedule_next(SrsState(), ReviewRating.EASY, start).next_state
+    assert after_easy.repetitions == 1
+    assert after_easy.interval_days == 4
+    assert after_easy.due_date == date(2026, 12, 20)
+
+    # On time (overdue_days == 0): Hard must not shrink below 4d, and Hard < Good < Easy
+    on_time = after_easy.due_date
+    h0 = schedule_next(after_easy, ReviewRating.HARD, on_time).next_state.interval_days
+    g0 = schedule_next(after_easy, ReviewRating.GOOD, on_time).next_state.interval_days
+    e0 = schedule_next(after_easy, ReviewRating.EASY, on_time).next_state.interval_days
+    assert h0 > after_easy.interval_days
+    assert h0 < g0 < e0
+
+    # 1 day overdue must advance smoothly (no discontinuous jump) and stay monotonic
+    late_1d = on_time + timedelta(days=1)
+    h1 = schedule_next(after_easy, ReviewRating.HARD, late_1d).next_state.interval_days
+    g1 = schedule_next(after_easy, ReviewRating.GOOD, late_1d).next_state.interval_days
+    e1 = schedule_next(after_easy, ReviewRating.EASY, late_1d).next_state.interval_days
+    assert h0 <= h1 <= h0 + 2
+    assert g0 <= g1 <= g0 + 3
+    assert e0 <= e1 <= e0 + 5
+    assert h1 < g1 < e1
+
+    # Fuzzing at reps==1 with interval==4 never drops Hard to or below previous_interval (4d)
+    for i in range(40):
+        seed = f"card-easy-{i}:{on_time.isoformat()}"
+        hf = schedule_next(
+            after_easy, ReviewRating.HARD, on_time, fuzz_seed=seed
+        ).next_state.interval_days
+        gf = schedule_next(
+            after_easy, ReviewRating.GOOD, on_time, fuzz_seed=seed
+        ).next_state.interval_days
+        ef_days = schedule_next(
+            after_easy, ReviewRating.EASY, on_time, fuzz_seed=seed
+        ).next_state.interval_days
+        assert hf >= after_easy.interval_days + 1
+        assert hf < gf < ef_days
+        previews = preview_intervals(after_easy, on_time, fuzz_seed=seed)
+        assert previews[ReviewRating.HARD] == format_interval(hf)
+        assert previews[ReviewRating.GOOD] == format_interval(gf)
+        assert previews[ReviewRating.EASY] == format_interval(ef_days)
+

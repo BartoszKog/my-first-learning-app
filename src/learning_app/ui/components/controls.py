@@ -2,21 +2,30 @@ from fractions import Fraction
 
 import flet as ft
 
-from learning_app.data.answer_diff import CLOSE_MATCH_RATIO, diff_answer
+from learning_app.data.answer_diff import CLOSE_MATCH_RATIO, diff_answer, is_close_typo
 from learning_app.ui.app_theme import AppTheme
 
 _FEEDBACK_PREFIX = "Your answer: "
+_CLOSE_BORDER_DARK = ft.Colors.AMBER_400
+_CLOSE_BORDER_LIGHT = ft.Colors.ORANGE_700
+
+
+def close_border_color():
+    """Orange/amber border color for a close-typo answer."""
+    if AppTheme.is_dark_mode():
+        return _CLOSE_BORDER_DARK
+    return _CLOSE_BORDER_LIGHT
 
 
 class WordField(ft.TextField):
     """Styled text field for learn and edit forms.
 
-    Supports read-only display, good/bad answer borders, and slash-separated
-    alternate answers via ``contain_word``. ``feedback`` is a separate
-    ``ft.Text`` the screen places under the field. After a wrong, non-blank
-    answer it shows the typed text with wrong letters struck through and
-    missing letters inserted. The owning screen updates it with its own
-    ``update``.
+    Supports read-only display, good/close/bad answer borders, and
+    slash-separated alternate answers via ``contain_word`` and
+    ``is_close_word``. ``feedback`` is a separate ``ft.Text`` the screen places
+    under the field. After a close or wrong non-blank answer it shows the typed
+    text with wrong letters struck through and missing letters inserted. The
+    owning screen updates it with its own ``update``.
 
     Args:
         label: Field label.
@@ -32,6 +41,7 @@ class WordField(ft.TextField):
         self.read_only = read_only
         self.width_border_indicator = 1 if AppTheme.is_dark_mode() else 3
         self.default_border = self.border
+        self._answer_state = "idle"
         self.feedback = ft.Text(
             size=14,
             text_align=ft.TextAlign.CENTER,
@@ -63,14 +73,22 @@ class WordField(ft.TextField):
         }
 
     def set_green_border(self):
+        self._answer_state = "correct"
         self.border = self._indicator_border_states(ft.Colors.GREEN)
         self.update()
 
+    def set_orange_border(self):
+        self._answer_state = "close"
+        self.border = self._indicator_border_states(close_border_color())
+        self.update()
+
     def set_red_border(self):
+        self._answer_state = "wrong"
         self.border = self._indicator_border_states(ft.Colors.RED)
         self.update()
 
     def reset(self):
+        self._answer_state = "idle"
         self.border = self.default_border
         self.value = ""
         self.disabled = False
@@ -79,6 +97,7 @@ class WordField(ft.TextField):
         self.update()
 
     def disable(self):
+        self._answer_state = "idle"
         self.disabled = True
         self.hide_feedback()
         self.update()
@@ -97,7 +116,7 @@ class WordField(ft.TextField):
         else:
             stored = [word.lower()]
 
-        typed = self.get_value()
+        typed = self.get_value() or ""
         if "/" not in typed:
             return typed.strip().lower() in stored
 
@@ -107,15 +126,33 @@ class WordField(ft.TextField):
             return False
         return all(piece in stored for piece in pieces)
 
+    def is_close_word(self, word: str) -> bool:
+        """Return whether the typed text is a near-miss typo of ``word``."""
+        if not isinstance(word, str):
+            word = "" if word is None else str(word)
+        typed = self.get_value() or ""
+        return is_close_typo(typed, word)
+
     def indicate_good_answer(self, word: str):
         self.hide_feedback()
         self.set_green_border()
         self.make_read_only()
         self.set_value(word)
 
-    def indicate_bad_answer(self, word: str):
+    def indicate_close_answer(self, word: str, *, diff_expected: str | None = None):
         typed = self.get_value() or ""
-        self._show_feedback(typed, "" if word is None else str(word))
+        expected = "" if word is None else str(word)
+        target_for_diff = expected if diff_expected is None else diff_expected
+        self._show_feedback(typed, target_for_diff)
+        self.set_orange_border()
+        self.make_read_only()
+        self.set_value(word)
+
+    def indicate_bad_answer(self, word: str, *, diff_expected: str | None = None):
+        typed = self.get_value() or ""
+        expected = "" if word is None else str(word)
+        target_for_diff = expected if diff_expected is None else diff_expected
+        self._show_feedback(typed, target_for_diff)
         self.set_red_border()
         self.make_read_only()
         self.set_value(word)
@@ -155,13 +192,11 @@ class WordField(ft.TextField):
 
     def is_indicated_correct(self) -> bool:
         """Return whether this field is locked after a correct Check."""
-        if not self.read_only:
-            return False
-        border = self.border
-        if isinstance(border, dict):
-            border = border.get(ft.ControlState.DEFAULT)
-        side = getattr(border, "side", None)
-        return side is not None and side.color == ft.Colors.GREEN
+        return self.read_only and self._answer_state == "correct"
+
+    def is_indicated_close(self) -> bool:
+        """Return whether this field is showing a close-typo result."""
+        return self.read_only and self._answer_state == "close"
 
     def is_awaiting_input(self) -> bool:
         """Return whether this field is editable and still empty."""
@@ -244,7 +279,7 @@ class ProgressBar(ft.Column):
             return
         self.current_qty += amount
         if self.current_qty > self.max_qty:
-            raise Exception("The current quantity is greater than the maximum quantity.")
+            raise ValueError("The current quantity is greater than the maximum quantity.")
         self._refresh()
 
     def set_max_qty(self, qty: int):

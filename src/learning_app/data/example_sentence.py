@@ -191,6 +191,44 @@ def matches_gap_answers(typed: str, text: str) -> bool:
     )
 
 
+def closest_gap_typo(typed: str, text: str) -> str | None:
+    """Return the closest gap-answer combination when ``typed`` is a close typo.
+
+    Returns ``None`` when ``text`` has no valid gaps, ``typed`` is blank or an
+    exact gap match, or no gap combination is within ``max_typo_distance``.
+    """
+    from learning_app.data.answer_diff import (
+        damerau_levenshtein_distance,
+        max_typo_distance,
+    )
+
+    try:
+        gaps = gap_answers(text)
+    except ExampleSentenceError:
+        return None
+    if not gaps:
+        return None
+    answer = _loose_answer(typed)
+    if answer == "":
+        return None
+    form_lists = [accepted_forms(gap) for gap in gaps]
+    best_target: str | None = None
+    best_distance: int | None = None
+    for combination in product(*form_lists):
+        raw = " ".join(combination)
+        normalized = _loose_answer(raw)
+        if normalized == answer:
+            return None
+        limit = max_typo_distance(normalized)
+        if limit <= 0:
+            continue
+        distance = damerau_levenshtein_distance(answer, normalized)
+        if distance <= limit and (best_distance is None or distance < best_distance):
+            best_distance = distance
+            best_target = raw
+    return best_target
+
+
 def _loose_answer(text: str) -> str:
     return " ".join(re.split(r"[\s,;]+", text.strip().lower())).strip()
 

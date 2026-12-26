@@ -3,17 +3,22 @@
 import flet as ft
 
 from learning_app.ui.app_chrome import AppChrome
+from learning_app.ui.app_theme import AppTheme
 from learning_app.ui.body_registry import BodyRegistry
 from learning_app.ui.chrome_config import SHELL_CHROME
+from learning_app.ui.components.word_definition_field import WordDefinitionField
+from learning_app.ui.components.word_fields import WordFields
 from learning_app.ui.layout_host import (
     build_bottom_inset_shell_body,
     build_deep_body,
     build_shell_body,
     sync_body_column_width,
 )
-from learning_app.ui.app_theme import AppTheme
 from learning_app.ui.layout_metrics import LayoutMetrics, LayoutMetricsStore
-from learning_app.ui.route_url import route_params, route_path, routes_match
+from learning_app.ui.routable_screen import (
+    call_apply_layout,
+    find_routable_in_active_view,
+)
 from learning_app.ui.route_paths import (
     HOME_ROUTE,
     IMPORT_EXPORT_ROUTE,
@@ -22,19 +27,17 @@ from learning_app.ui.route_paths import (
     SET_LEARN_ROUTE,
 )
 from learning_app.ui.route_registry import (
-    BodyWrapperKind,
     DEEP_ROUTES,
     DRAWER_ROUTES,
     KNOWN_ROUTES,
-    LayoutKind,
     ROUTE_TO_DRAWER_INDEX,
+    BodyWrapperKind,
+    LayoutKind,
     RouteDef,
     RouteKind,
     get_route,
 )
-from learning_app.ui.routable_screen import call_apply_layout, find_routable_in_active_view
-from learning_app.ui.components.word_definition_field import WordDefinitionField
-from learning_app.ui.components.word_fields import WordFields
+from learning_app.ui.route_url import route_params, route_path, routes_match
 from learning_app.utils.greetings import Greetings
 
 
@@ -661,7 +664,10 @@ async def handle_view_pop(e: ft.ViewPopEvent):
     Args:
         e: View-pop event containing the affected page.
     """
-    from learning_app.ui.inplace_search import close_inplace_search, is_inplace_search_active
+    from learning_app.ui.inplace_search import (
+        close_inplace_search,
+        is_inplace_search_active,
+    )
 
     page = e.page
 

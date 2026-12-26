@@ -254,12 +254,14 @@ the two practice-queue size sliders are the app defaults, owned at runtime by
 those defaults. A set can store `retry_until_correct` and `queue_size` on its
 row, and a definitions set can also store `example_mode`; `NULL` keeps the
 app default.
-`BaseWordField` reads the set's effective retry flag during Check: a wrong
-first answer still writes statistics once and re-queues the card later in the
-same session via `Next`; later attempts in that session do not call
-`good_answer_at_current_row` / `bad_answer_at_current_row`. `draw_index_group`
-reads the set's effective queue size for the next group. Queue rules remain on
-`AppData` — see
+`BaseWordField` reads the set's effective retry flag when grading an answer:
+a wrong first answer (or choosing **Next** on a close typo) still writes
+statistics once and re-queues the card later in the same session; choosing
+**Count as correct** on a close typo records a good answer and completes the
+card without re-queueing, while later retry attempts in that session do not
+call `good_answer_at_current_row` / `bad_answer_at_current_row`.
+`draw_index_group` reads the set's effective queue size for the next group.
+Queue rules remain on `AppData` — see
 [Learning algorithm](../concepts/learning-algorithm.md#retry-until-correct).
 
 ### Preference keys

@@ -1411,3 +1411,510 @@ def test_review_cards_distinguishes_set_excluded_cards():
     assert screen.cards_list_view.controls[0].content.value == (
         "All flashcards in this view belong to excluded sets."
     )
+
+
+def test_review_session_shortcuts_ignore_background_views_shift_and_focused_buttons():
+    from learning_app.ui.app_chrome import AppChrome
+    from learning_app.ui.keyboard_shortcuts import install_keyboard_shortcuts
+
+    _seed_sets()
+    prev_appbar = AppChrome._appbar
+    prev_bottom = AppChrome._bottom_appbar
+    AppChrome._appbar = ft.AppBar()
+    AppChrome._bottom_appbar = ft.BottomAppBar()
+    page = SimpleNamespace(
+        width=400,
+        height=700,
+        window=SimpleNamespace(width=400, height=700),
+        platform=None,
+        padding=None,
+        route="/review/session",
+        on_keyboard_event=None,
+        views=[],
+        dialogs=[],
+        show_dialog=lambda d: page.dialogs.append(d),
+        update=lambda: None,
+        run_task=lambda fn, *args: None,
+    )
+    install_keyboard_shortcuts(page)
+    AppSession.set_page(page)
+
+    session = None
+    try:
+        session = ReviewSessionControl(page=page)
+        session_view = ft.View(route="/review/session", controls=[session])
+        page.views = [session_view]
+        session.did_mount()
+
+        # 1. Stacked deep route above session blocks Space, 1-4, Ctrl+Enter, Ctrl+Z
+        top_view = ft.View(route="/review/cards", controls=[ft.Column()])
+        page.views.append(top_view)
+        page.on_keyboard_event(
+            SimpleNamespace(key=" ", ctrl=False, meta=False, alt=False, shift=False, page=page)
+        )
+        page.on_keyboard_event(
+            SimpleNamespace(key="Enter", ctrl=True, meta=False, alt=False, shift=False, page=page)
+        )
+        assert session.revealed is False
+        assert session.completed_card_ids == set()
+
+        # 2. Pop top view -> session is active again
+        page.views.pop()
+
+        # Shift+Space must NOT reveal
+        page.on_keyboard_event(
+            SimpleNamespace(key=" ", ctrl=False, meta=False, alt=False, shift=True, page=page)
+        )
+        assert session.revealed is False
+
+        # Space while a top-bar button is focused must NOT reveal
+        session.exclude_button.on_focus(SimpleNamespace())
+        page.on_keyboard_event(
+            SimpleNamespace(key=" ", ctrl=False, meta=False, alt=False, shift=False, page=page)
+        )
+        assert session.revealed is False
+        session.exclude_button.on_blur(SimpleNamespace())
+
+        # Normal Space reveals
+        page.on_keyboard_event(
+            SimpleNamespace(key=" ", ctrl=False, meta=False, alt=False, shift=False, page=page)
+        )
+        assert session.revealed is True
+
+        # Shift+3 must NOT grade
+        page.on_keyboard_event(
+            SimpleNamespace(key="3", ctrl=False, meta=False, alt=False, shift=True, page=page)
+        )
+        assert session.completed_card_ids == set()
+
+        # Plain 3 grades the card
+        page.on_keyboard_event(
+            SimpleNamespace(key="3", ctrl=False, meta=False, alt=False, shift=False, page=page)
+        )
+        assert len(session.completed_card_ids) == 1
+
+        # Ctrl+Shift+Z (Redo) must NOT undo
+        page.on_keyboard_event(
+            SimpleNamespace(key="Z", ctrl=True, meta=False, alt=False, shift=True, page=page)
+        )
+        assert len(session.completed_card_ids) == 1
+
+        # Plain Ctrl+Z DOES undo
+        page.on_keyboard_event(
+            SimpleNamespace(key="Z", ctrl=True, meta=False, alt=False, shift=False, page=page)
+        )
+        assert len(session.completed_card_ids) == 0
+    finally:
+        if session is not None:
+            session.will_unmount()
+        AppChrome._appbar = prev_appbar
+        AppChrome._bottom_appbar = prev_bottom
+
+
+def test_review_session_double_click_exclude_guards_next_card_and_preserves_undo():
+    from learning_app.ui.app_chrome import AppChrome
+
+    _seed_sets()
+    prev_appbar = AppChrome._appbar
+    prev_bottom = AppChrome._bottom_appbar
+    AppChrome._appbar = ft.AppBar()
+    AppChrome._bottom_appbar = ft.BottomAppBar()
+    page = SimpleNamespace(
+        width=400,
+        height=700,
+        window=SimpleNamespace(width=400, height=700),
+        platform=None,
+        padding=None,
+        route="/review/session",
+        views=[],
+        dialogs=[],
+        show_dialog=lambda d: page.dialogs.append(d),
+        update=lambda: None,
+        run_task=lambda fn, *args: None,
+    )
+    AppSession.set_page(page)
+    try:
+        session = ReviewSessionControl(page=page)
+        assert session.initial_count == 2
+        first_id = session._current_item.card_id
+        second_id = session.queue[0].card_id
+
+        # Rapid double-click on Exclude only excludes the first card
+        session.on_exclude_click()
+        session.on_exclude_click()
+        assert session._current_item is not None
+        assert session._current_item.card_id == second_id
+        assert session.initial_count == 1
+        assert session._last_undo is not None
+        assert session._last_undo.item.card_id == first_id
+
+        # Undo restores the first card cleanly
+        session.on_undo_click()
+        assert session._current_item.card_id == first_id
+        assert session.initial_count == 2
+    finally:
+        AppChrome._appbar = prev_appbar
+        AppChrome._bottom_appbar = prev_bottom
+
+
+async def test_review_session_invalidates_inflight_tts_on_advance_and_unmount(monkeypatch):
+    import asyncio
+
+    from learning_app.tts import TtsNetworkError
+    from learning_app.ui.app_chrome import AppChrome
+
+    _seed_sets()
+    prev_appbar = AppChrome._appbar
+    prev_bottom = AppChrome._bottom_appbar
+    AppChrome._appbar = ft.AppBar()
+    AppChrome._bottom_appbar = ft.BottomAppBar()
+    started = asyncio.Event()
+    release = asyncio.Event()
+    canceled_calls = 0
+
+    async def slow_speak(_text, _language):
+        started.set()
+        await release.wait()
+        raise TtsNetworkError("offline")
+
+    def fake_cancel():
+        nonlocal canceled_calls
+        canceled_calls += 1
+
+    monkeypatch.setattr(AppSession, "speak", staticmethod(slow_speak))
+    monkeypatch.setattr(AppSession, "cancel_speech", staticmethod(fake_cancel))
+
+    dialogs: list[object] = []
+    tasks: list[asyncio.Task] = []
+
+    def run_task(fn, *args):
+        task = asyncio.create_task(fn(*args))
+        tasks.append(task)
+        return task
+
+    page = SimpleNamespace(
+        width=400,
+        height=700,
+        window=SimpleNamespace(width=400, height=700),
+        platform=None,
+        padding=None,
+        route="/review/session",
+        views=[],
+        dialogs=dialogs,
+        show_dialog=lambda d: dialogs.append(d),
+        update=lambda: None,
+        run_task=run_task,
+    )
+    AppSession.set_page(page)
+    try:
+        session = ReviewSessionControl(page=page, file_name="Defs_definitions.csv")
+        session.on_show_answer_click()
+        session._start_speak("bridge", "en", True)
+        await asyncio.wait_for(started.wait(), timeout=1)
+
+        # Leaving the screen invalidates/cancels the in-flight TTS task; no stale error SnackBar appears
+        session.will_unmount()
+        release.set()
+        await asyncio.gather(*tasks, return_exceptions=True)
+        assert canceled_calls >= 1
+        assert dialogs == []
+    finally:
+        AppChrome._appbar = prev_appbar
+        AppChrome._bottom_appbar = prev_bottom
+
+
+def test_review_hub_and_tile_keep_new_cards_paused_after_due_review_below_cap():
+    from datetime import timedelta
+
+    from learning_app.data.app_data import load_set
+    from learning_app.data.constants import CARD_ID_COLUMN
+    from learning_app.data.review_service import (
+        ReviewDashboardSummary,
+        get_review_dashboard_summary,
+        record_review_grade,
+    )
+    from learning_app.data.srs import ReviewRating, local_review_day
+    from learning_app.ui.screens.review_hub_control import format_tomorrow_forecast
+
+    today = local_review_day()
+    yesterday = today - timedelta(days=1)
+
+    df = pd.DataFrame(
+        [
+            {
+                WordDefinitions.DEFINITION.value: f"def {i}",
+                WordDefinitions.WORD.value: f"word{i}",
+                EXAMPLE_SENTENCE_COLUMN: "",
+                StatsColumns.CORRECT_ANSWERS.value: 2,
+                StatsColumns.GOOD_ANSWER.value: True,
+                StatsColumns.GOOD_ANSWERS_IN_A_ROW.value: True,
+                StatsColumns.WORD_TO_LEARN.value: False,
+                CHECKS_COLUMN: 2,
+            }
+            for i in range(4)
+        ]
+    )
+    save_set(df, "PausedDue_definitions.csv")
+    add_new_file("PausedDue_definitions.csv", "PausedDue", "")
+    loaded = load_set("PausedDue_definitions.csv")
+    due_id = str(loaded.loc[0, CARD_ID_COLUMN])
+
+    # Grade 1 card yesterday (due today), then finish it today with daily_new_limit=0, daily_review_limit=50
+    record_review_grade(due_id, ReviewRating.GOOD, today=yesterday, is_new_enrollment=True)
+    record_review_grade(due_id, ReviewRating.GOOD, today=today, is_new_enrollment=False)
+
+    ReviewPreferences.daily_new_limit = 0
+    ReviewPreferences.daily_review_limit = 50
+    summary = get_review_dashboard_summary(today=today, daily_new_limit=0, daily_review_limit=50)
+    assert summary.reviewed_today == 1
+    assert summary.today_queue_count == 0
+    assert summary.extra_new_available == 3
+
+    tile = DailyReviewTile(summary=summary, body_width=640)
+    assert "New cards paused" in tile.subtitle_text.value
+    assert "1 done" in tile.subtitle_text.value
+    assert "Daily goal reached" not in tile.subtitle_text.value
+
+    hub = ReviewHubControl(width=640)
+    assert hub.summary_title.value == "New cards paused"
+    assert "1 reviewed today" in hub.summary_subtitle.value
+
+    # Once reviewed_today reaches daily_review_limit, Daily goal reached IS shown
+    at_cap = ReviewDashboardSummary(
+        due_today_total=0,
+        new_known_available=3,
+        reviewed_today=50,
+        new_enrolled_today=0,
+        today_queue_count=0,
+        extra_available_count=3,
+        total_in_reviews=4,
+        total_excluded=0,
+        included_sets_count=1,
+        total_sets_count=1,
+        extra_due_available=0,
+        extra_new_available=3,
+        due_tomorrow_total=50,
+        daily_new_limit=0,
+        daily_review_limit=50,
+    )
+    tile_at_cap = DailyReviewTile(summary=at_cap, body_width=640)
+    assert "Daily goal reached" in tile_at_cap.subtitle_text.value
+
+    # format_tomorrow_forecast exact-cap & queued-new edge cases
+    exact_cap_summary = ReviewDashboardSummary(
+        due_today_total=0,
+        new_known_available=0,
+        reviewed_today=0,
+        new_enrolled_today=0,
+        today_queue_count=0,
+        extra_available_count=0,
+        total_in_reviews=60,
+        total_excluded=0,
+        included_sets_count=1,
+        total_sets_count=1,
+        due_tomorrow_total=50,
+        daily_new_limit=15,
+        daily_review_limit=50,
+        planned_new_tomorrow=0,
+        upcoming_new_total=8,
+    )
+    msg_exact, over_cap = format_tomorrow_forecast(exact_cap_summary)
+    assert over_cap is False
+    assert "new cards capped by daily limit" in msg_exact
+
+    future_only_summary = ReviewDashboardSummary(
+        due_today_total=0,
+        new_known_available=0,
+        reviewed_today=0,
+        new_enrolled_today=0,
+        today_queue_count=0,
+        extra_available_count=0,
+        total_in_reviews=10,
+        total_excluded=0,
+        included_sets_count=1,
+        total_sets_count=1,
+        due_tomorrow_total=5,
+        daily_new_limit=15,
+        daily_review_limit=50,
+        planned_new_tomorrow=0,
+        upcoming_new_total=4,
+    )
+    msg_future, over_cap_future = format_tomorrow_forecast(future_only_summary)
+    assert over_cap_future is False
+    assert "4 new queued" in msg_future
+
+
+def test_scale_segment_heights_preserves_target_total_cap_bounds_and_monotonicity():
+    from learning_app.ui.components.review_charts import _scale_segment_heights
+
+    cap_y = (50 / 60) * 82.0
+
+    # 49-card stacked bar (48 due + 1 new) must stay strictly below Cap 50 and below a 50-card bar
+    s49 = _scale_segment_heights([(1, "new"), (48, "due")], 60, 82.0, min_segment_height=4.0)
+    s50_split = _scale_segment_heights([(1, "new"), (49, "due")], 60, 82.0, min_segment_height=4.0)
+    s50_single = _scale_segment_heights([(50, "due")], 60, 82.0, min_segment_height=4.0)
+
+    assert s49[0][0] >= 4.0
+    assert sum(h for h, _ in s49) == pytest.approx((49 / 60) * 82.0)
+    assert sum(h for h, _ in s49) < cap_y
+    assert sum(h for h, _ in s50_split) == pytest.approx(cap_y)
+    assert sum(h for h, _ in s50_single) == pytest.approx(cap_y)
+
+    # Multi-pass water-filling: 3 segments where reclaiming from 1 pushes 6 below floor on pass 1
+    s_multi = _scale_segment_heights([(1, "a"), (6, "b"), (50, "c")], 100, 52.6316, min_segment_height=3.0)
+    assert all(h >= 3.0 - 1e-9 for h, _ in s_multi)
+    assert sum(h for h, _ in s_multi) == pytest.approx((57 / 100) * 52.6316)
+
+    # 4-segment Ratings bar under Cap 50
+    s48_ratings = _scale_segment_heights(
+        [(1, "a"), (1, "h"), (1, "g"), (45, "e")], 60, 88.0, min_segment_height=3.0
+    )
+    assert all(h >= 3.0 - 1e-9 for h, _ in s48_ratings)
+    assert sum(h for h, _ in s48_ratings) == pytest.approx((48 / 60) * 88.0)
+    assert sum(h for h, _ in s48_ratings) < (50 / 60) * 88.0
+
+    # Boundary cases: empty, zero scale_max, tiny max_height
+    assert _scale_segment_heights([(0, "a")], 60, 82.0) == []
+    assert _scale_segment_heights([(10, "a")], 0, 82.0) == []
+    s_tiny = _scale_segment_heights([(1, "a"), (1, "b"), (1, "c")], 10, 6.0, min_segment_height=4.0)
+    assert sum(h for h, _ in s_tiny) == pytest.approx(6.0)
+
+
+def test_activity_heatmap_month_labels_never_invent_future_month_or_clip_right_edge():
+    from datetime import date, timedelta
+
+    from learning_app.data.review_service import HeatmapDay
+    from learning_app.ui.components.review_charts import ActivityHeatmap
+
+    def _build_days(last_day: date, weeks: int = 12) -> tuple[HeatmapDay, ...]:
+        monday = last_day - timedelta(days=last_day.weekday())
+        start = monday - timedelta(weeks=weeks - 1)
+        return tuple(
+            HeatmapDay(day=start + timedelta(days=i), count=1)
+            for i in range((last_day - start).days + 1)
+        )
+
+    # Mon Jun 29 & Tue Jun 30 (zero July dates exist) must never show "Jul"
+    for june_end in (date(2026, 6, 29), date(2026, 6, 30)):
+        hm = ActivityHeatmap(days=_build_days(june_end), width=260)
+        header_stack = hm._body.content.content.controls[0]
+        assert header_stack.clip_behavior == ft.ClipBehavior.NONE
+        labels = [c.content.value for c in header_stack.controls]
+        assert "Jul" not in labels
+        assert all(c.content.max_lines == 1 and c.content.no_wrap is True for c in header_stack.controls)
+
+    # Wed Jul 1 & Thu Jul 2 legitimately have July cells -> "Jul" right-aligned at right=0, never clipped
+    for july_start in (date(2026, 7, 1), date(2026, 7, 2)):
+        hm = ActivityHeatmap(days=_build_days(july_start), width=260)
+        header_stack = hm._body.content.content.controls[0]
+        assert header_stack.clip_behavior == ft.ClipBehavior.NONE
+        jul_boxes = [c for c in header_stack.controls if c.content.value == "Jul"]
+        assert len(jul_boxes) == 1
+        assert jul_boxes[0].right == 0
+        assert jul_boxes[0].left is None
+
+
+def test_forecast_bar_chart_single_line_labels_and_cap_collision_avoidance():
+    from datetime import date, timedelta
+
+    from learning_app.data.review_service import ForecastDay
+    from learning_app.ui.components.review_charts import ForecastBarChart
+
+    base = date(2026, 4, 28)
+    # Tail days (days[-2], days[-1]) reach Cap 50; early days are low
+    days = tuple(
+        ForecastDay(
+            day=base + timedelta(days=i),
+            due_count=50 if i >= 12 else 5,
+            planned_new_count=0,
+        )
+        for i in range(14)
+    )
+
+    # 1. Desktop (612px): extends Cap line symmetrically and places Cap 50 in right tail
+    chart = ForecastBarChart(days, daily_review_limit=50, width=612)
+    plot_col = chart._body.content.controls[0].content
+    stack = plot_col.controls[0]
+    assert len(stack.controls) == 3
+    cap_line, cap_label_box, bars_row = stack.controls
+    assert cap_line.left == 0 and cap_line.right == 0
+    assert cap_label_box.right == 0
+    assert cap_label_box.content.max_lines == 1 and cap_label_box.content.no_wrap is True
+    assert bars_row.left > 0
+    assert stack.width == pytest.approx(bars_row.width + 2 * bars_row.left)
+
+    # 2. Narrow phone (260px): no room for tail; detects collision on days[-2..-1] and moves Cap left
+    chart.set_width(260)
+    narrow_plot_col = chart._body.content.controls[0].content
+    narrow_stack = narrow_plot_col.controls[0]
+    _, cap_label_n, bars_row_n = narrow_stack.controls
+    assert bars_row_n.left == 0
+    assert cap_label_n.left == 0
+    assert cap_label_n.right is None
+
+    # All bar counters and x-axis labels must enforce single-line no_wrap
+    for col_box in bars_row_n.controls:
+        count_txt = col_box.content.controls[0]
+        assert count_txt.max_lines == 1
+        assert count_txt.no_wrap is True
+    x_row = narrow_plot_col.controls[1]
+    for lbl_box in x_row.controls:
+        assert lbl_box.content.max_lines == 1
+        assert lbl_box.content.no_wrap is True
+
+    # 3. Both ends tall with clear interior -> moves Cap into clear interior slot
+    both_ends_days = tuple(
+        ForecastDay(
+            day=base + timedelta(days=i),
+            due_count=50 if (i <= 2 or i >= 11) else 2,
+            planned_new_count=0,
+        )
+        for i in range(14)
+    )
+    chart.set_data(both_ends_days, daily_review_limit=50)
+    mid_stack = chart._body.content.controls[0].content.controls[0]
+    _, cap_label_mid, _ = mid_stack.controls
+    assert cap_label_mid.left is not None and cap_label_mid.left > 0
+    assert cap_label_mid.right is None
+
+
+async def test_review_cards_debounce_race_invalidates_stale_search_on_toggle_and_remove():
+    import asyncio
+
+    from learning_app.data.review_service import set_learning_set_include_in_reviews
+
+    _seed_sets()
+    set_learning_set_include_in_reviews("Words_words.csv", False)
+
+    tasks: list[asyncio.Task] = []
+
+    def run_task(fn, *args):
+        task = asyncio.create_task(fn(*args))
+        tasks.append(task)
+        return task
+
+    page = SimpleNamespace(update=lambda: None, run_task=run_task)
+    screen = ReviewCardsControl(page=page)
+    screen.SEARCH_DEBOUNCE_SECONDS = 0.02
+
+    # Pretend screen is mounted on page so debounce schedules async task
+    monkey_orig = screen._get_page
+    screen._get_page = lambda: page
+    screen.on_search_change(SimpleNamespace(control=SimpleNamespace(value="nonexistent")))
+    # Immediately toggle excluded sets BEFORE debounce fires
+    screen.on_excluded_sets_row_click()
+    assert screen._search_pending is False
+    await asyncio.gather(*tasks, return_exceptions=True)
+    # Stale debounce must not have overridden current state
+    assert screen.hide_excluded_sets is False
+    assert screen._filtered_cards == []
+
+    # Now search matches "bridge", then remove locally while pending -> flushes search cleanly
+    screen.on_search_change(SimpleNamespace(control=SimpleNamespace(value="")))
+    screen._search_pending = True
+    screen.search_query = "bridge"
+    card_id = screen._tab_cards[0].card_id
+    screen._remove_card_locally(card_id)
+    assert screen._search_pending is False
+    screen._get_page = monkey_orig
+

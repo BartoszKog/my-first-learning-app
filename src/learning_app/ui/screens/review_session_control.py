@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import asyncio
 import random as rd
+import time
 from dataclasses import dataclass, replace
 
 import flet as ft
@@ -53,7 +55,7 @@ from learning_app.ui.layout_host import control_is_on_page
 from learning_app.ui.layout_metrics import LayoutMetrics
 from learning_app.ui.layout_tokens import REVIEW_CARD_MIN_HEIGHT_RATIO
 from learning_app.ui.navigation import go_back
-from learning_app.ui.routable_screen import RoutableScreenMixin
+from learning_app.ui.routable_screen import RoutableScreenMixin, control_in_active_view
 
 _GAP_PLACEHOLDER = "_____"
 _GAP_COLOR_DARK = ft.Colors.TEAL_200
@@ -91,6 +93,8 @@ class _SessionUndoState:
 class ReviewSessionControl(RoutableScreenMixin, ft.Column):
     """Run an active daily SRS review session over definitions and word-formation cards."""
 
+    EXCLUDE_COOLDOWN_SECONDS = 0.5
+
     def __init__(
         self,
         page=None,
@@ -117,6 +121,11 @@ class ReviewSessionControl(RoutableScreenMixin, ft.Column):
         self.spacing = 14
 
         self._shortcuts_registered = False
+        self._exclude_locked_until: float = 0.0
+        self._exclude_guard_version: int = 0
+        self._tts_generation: int = 0
+        self._active_tts_task: asyncio.Task | None = None
+        self._focused_top_bar_buttons: set[ft.Control] = set()
         self.queue: list[ReviewQueueItem] = []
         self.initial_count: int = 0
         self.completed_card_ids: set[str] = set()
@@ -141,6 +150,8 @@ class ReviewSessionControl(RoutableScreenMixin, ft.Column):
             width=40,
             on_click=self.on_back_click,
         )
+        self.back_button.on_focus = self._make_top_bar_focus_handler(self.back_button, True)
+        self.back_button.on_blur = self._make_top_bar_focus_handler(self.back_button, False)
         self.top_bar_balance_spacer = ft.Container(
             width=40,
             visible=(width >= 420),
@@ -173,6 +184,12 @@ class ReviewSessionControl(RoutableScreenMixin, ft.Column):
             disabled=True,
             on_click=self.on_exclude_click,
         )
+        self.exclude_button.on_focus = self._make_top_bar_focus_handler(
+            self.exclude_button, True
+        )
+        self.exclude_button.on_blur = self._make_top_bar_focus_handler(
+            self.exclude_button, False
+        )
         self.undo_button = ft.IconButton(
             icon=ft.Icons.UNDO,
             tooltip="Undo last action (Ctrl+Z)",
@@ -180,6 +197,8 @@ class ReviewSessionControl(RoutableScreenMixin, ft.Column):
             disabled=True,
             on_click=self.on_undo_click,
         )
+        self.undo_button.on_focus = self._make_top_bar_focus_handler(self.undo_button, True)
+        self.undo_button.on_blur = self._make_top_bar_focus_handler(self.undo_button, False)
         self.top_bar = ft.Row(
             [
                 self.back_button,
@@ -298,12 +317,70 @@ class ReviewSessionControl(RoutableScreenMixin, ft.Column):
             return self.page
         return self._app_page or AppSession.get_page()
 
+    def _is_in_active_view(self, e=None) -> bool:
+        page = getattr(e, "page", None) or self._get_page()
+        return control_in_active_view(self, page)
+
+    def _make_top_bar_focus_handler(self, button: ft.Control, focused: bool):
+        def _handler(_e=None) -> None:
+            if focused:
+                self._focused_top_bar_buttons.add(button)
+            else:
+                self._focused_top_bar_buttons.discard(button)
+
+        return _handler
+
+    def _has_focused_top_bar_button(self) -> bool:
+        return any(
+            not getattr(btn, "disabled", False) for btn in self._focused_top_bar_buttons
+        )
+
+    def _reset_exclude_cooldown(self) -> None:
+        self._exclude_guard_version += 1
+        self._exclude_locked_until = 0.0
+        if self._current_item is not None:
+            self.exclude_button.disabled = False
+
+    def _arm_exclude_cooldown(self) -> None:
+        self._exclude_guard_version += 1
+        version = self._exclude_guard_version
+        self._exclude_locked_until = time.monotonic() + self.EXCLUDE_COOLDOWN_SECONDS
+        page = self._get_page()
+        if (
+            self._current_item is not None
+            and page is not None
+            and hasattr(page, "run_task")
+        ):
+            self.exclude_button.disabled = True
+            self.update_if_mounted()
+            page.run_task(self._unlock_exclude_after_cooldown, version)
+
+    async def _unlock_exclude_after_cooldown(self, version: int) -> None:
+        await asyncio.sleep(self.EXCLUDE_COOLDOWN_SECONDS)
+        if version != self._exclude_guard_version:
+            return
+        self._exclude_locked_until = 0.0
+        if self._current_item is not None:
+            self.exclude_button.disabled = False
+            self.update_if_mounted()
+
+    def _invalidate_tts(self) -> None:
+        self._tts_generation += 1
+        task = self._active_tts_task
+        self._active_tts_task = None
+        if task is not None and not task.done():
+            task.cancel()
+        AppSession.cancel_speech()
+
     def _load_session(
         self,
         *,
         ignore_daily_cap: bool = False,
         extra_mode: str | None = None,
     ) -> None:
+        self._invalidate_tts()
+        self._reset_exclude_cooldown()
+        self._focused_top_bar_buttons.clear()
         resolved_extra = (extra_mode or "").strip().lower() or None
         if resolved_extra is None and ignore_daily_cap:
             resolved_extra = "all"
@@ -324,6 +401,7 @@ class ReviewSessionControl(RoutableScreenMixin, ft.Column):
         self._advance_to_next_card()
 
     def _advance_to_next_card(self) -> None:
+        self._invalidate_tts()
         self.revealed = False
         if not self.queue:
             self._current_item = None
@@ -410,7 +488,7 @@ class ReviewSessionControl(RoutableScreenMixin, ft.Column):
         self.summary_container.visible = False
         self.show_answer_button.visible = not self.revealed
         self.rating_row.visible = self.revealed
-        self.exclude_button.disabled = False
+        self.exclude_button.disabled = time.monotonic() < self._exclude_locked_until
         self.undo_button.disabled = self._last_undo is None
 
         self._render_progress()
@@ -838,15 +916,14 @@ class ReviewSessionControl(RoutableScreenMixin, ft.Column):
     def on_show_answer_click(self, e=None) -> None:
         if self._current_item is None or self.revealed:
             return
+        self._reset_exclude_cooldown()
         self.revealed = True
         self._render_current_card()
         item = self._current_item
         if item.set_kind == "definitions":
             settings = effective_set_settings(item.set_file_name)
             if settings.auto_speak and item.word.strip():
-                page = self._get_page()
-                if page is not None and hasattr(page, "run_task"):
-                    page.run_task(self._speak_text, item.word, settings.language, False)
+                self._start_speak(item.word, settings.language, False)
 
     def _make_grade_handler(self, rating: ReviewRating):
         def _handler(_e=None):
@@ -857,6 +934,7 @@ class ReviewSessionControl(RoutableScreenMixin, ft.Column):
         item = self._current_item
         if item is None or not self.revealed:
             return
+        self._reset_exclude_cooldown()
 
         previous_queue = list(self.queue)
         previous_completed = set(self.completed_card_ids)
@@ -910,6 +988,8 @@ class ReviewSessionControl(RoutableScreenMixin, ft.Column):
         self._advance_to_next_card()
 
     def on_exclude_click(self, e=None) -> None:
+        if time.monotonic() < self._exclude_locked_until:
+            return
         item = self._current_item
         if item is None:
             return
@@ -937,10 +1017,14 @@ class ReviewSessionControl(RoutableScreenMixin, ft.Column):
         )
         self._show_snack("Card removed from daily reviews.")
         self._advance_to_next_card()
+        if self._current_item is not None:
+            self._arm_exclude_cooldown()
 
     def on_undo_click(self, e=None) -> None:
         if self._last_undo is None:
             return
+        self._invalidate_tts()
+        self._reset_exclude_cooldown()
         snap = self._last_undo
         self._last_undo = None
         if snap.grade_token is not None:
@@ -974,23 +1058,64 @@ class ReviewSessionControl(RoutableScreenMixin, ft.Column):
         if page is not None:
             go_back(page)
 
-    def _make_speak_handler(self, text: str, language: str):
-        async def _handler(_e=None):
-            await self._speak_text(text, language, True)
-        return _handler
-
-    async def _speak_text(self, text: str, language: str, notify_errors: bool) -> None:
+    def _start_speak(self, text: str, language: str, notify_errors: bool) -> None:
         cleaned = (text or "").strip()
         if not cleaned:
             return
+        self._tts_generation += 1
+        expected_gen = self._tts_generation
+        prev = self._active_tts_task
+        if prev is not None and not prev.done():
+            prev.cancel()
+        page = self._get_page()
+        if page is not None and hasattr(page, "run_task"):
+            task = page.run_task(
+                self._speak_text, cleaned, language, notify_errors, expected_gen
+            )
+            if isinstance(task, asyncio.Task):
+                self._active_tts_task = task
+
+    def _make_speak_handler(self, text: str, language: str):
+        async def _handler(_e=None):
+            self._tts_generation += 1
+            expected_gen = self._tts_generation
+            prev = self._active_tts_task
+            if prev is not None and not prev.done():
+                prev.cancel()
+            current_task = asyncio.current_task()
+            if current_task is not None:
+                self._active_tts_task = current_task
+            await self._speak_text(text, language, True, expected_gen)
+        return _handler
+
+    async def _speak_text(
+        self,
+        text: str,
+        language: str,
+        notify_errors: bool,
+        expected_gen: int | None = None,
+    ) -> None:
+        cleaned = (text or "").strip()
+        if not cleaned:
+            return
+        if expected_gen is None:
+            self._tts_generation += 1
+            expected_gen = self._tts_generation
+        if expected_gen != self._tts_generation:
+            return
         try:
             await AppSession.speak(cleaned, language)
+        except asyncio.CancelledError:
+            return
         except TtsNetworkError:
-            if notify_errors:
+            if notify_errors and expected_gen == self._tts_generation:
                 self._show_snack("Could not play pronunciation. Check your internet connection.")
         except TtsError:
-            if notify_errors:
+            if notify_errors and expected_gen == self._tts_generation:
                 self._show_snack("Could not play pronunciation.")
+        finally:
+            if self._active_tts_task is asyncio.current_task():
+                self._active_tts_task = None
 
     def _show_snack(self, message: str) -> None:
         page = self._get_page()
@@ -1045,14 +1170,18 @@ class ReviewSessionControl(RoutableScreenMixin, ft.Column):
         super().did_mount()
         if not self._shortcuts_registered:
             page = self._get_page()
-            push_ctrl_b_action(page, self._on_ctrl_b)
-            push_ctrl_enter_action(page, self._on_ctrl_enter)
-            push_ctrl_s_action(page, self._on_ctrl_s)
-            push_ctrl_z_action(page, self._on_ctrl_z)
-            push_key_action(page, self._on_key_event)
+            push_ctrl_b_action(page, self._on_ctrl_b, owner=self)
+            push_ctrl_enter_action(page, self._on_ctrl_enter, owner=self)
+            push_ctrl_s_action(page, self._on_ctrl_s, owner=self)
+            push_ctrl_z_action(page, self._on_ctrl_z, owner=self)
+            push_key_action(page, self._on_key_event, owner=self)
             self._shortcuts_registered = True
 
     def will_unmount(self):
+        self._invalidate_tts()
+        self._exclude_guard_version += 1
+        self._exclude_locked_until = 0.0
+        self._focused_top_bar_buttons.clear()
         if self._shortcuts_registered:
             page = self._get_page()
             pop_ctrl_b_action(page, self._on_ctrl_b)
@@ -1063,26 +1192,39 @@ class ReviewSessionControl(RoutableScreenMixin, ft.Column):
             self._shortcuts_registered = False
 
     def _on_ctrl_b(self, e):
+        if not self._is_in_active_view(e):
+            return
         self.on_back_click(e)
 
     def _on_ctrl_z(self, e):
+        if not self._is_in_active_view(e):
+            return
         self.on_undo_click(e)
 
     def _on_ctrl_enter(self, e):
+        if not self._is_in_active_view(e):
+            return
         if self._current_item is not None and not self.revealed:
             self.on_show_answer_click(e)
 
     def _on_ctrl_s(self, e):
+        if not self._is_in_active_view(e):
+            return
         item = self._current_item
         if item is None or not self.revealed or item.set_kind != "definitions":
             return
         settings = effective_set_settings(item.set_file_name)
-        page = self._get_page()
-        if page is not None and hasattr(page, "run_task"):
-            page.run_task(self._speak_text, item.word, settings.language, True)
+        self._start_speak(item.word, settings.language, True)
 
     def _on_key_event(self, e: ft.KeyboardEvent):
-        if getattr(e, "ctrl", False) or getattr(e, "meta", False) or getattr(e, "alt", False):
+        if not self._is_in_active_view(e):
+            return
+        if (
+            getattr(e, "ctrl", False)
+            or getattr(e, "meta", False)
+            or getattr(e, "alt", False)
+            or getattr(e, "shift", False)
+        ):
             return
         raw_key = getattr(e, "key", None) or ""
         key = raw_key.strip()
@@ -1090,6 +1232,8 @@ class ReviewSessionControl(RoutableScreenMixin, ft.Column):
             return
         if not self.revealed:
             if raw_key == " " or key in {"Space", "Spacebar"}:
+                if self._has_focused_top_bar_button():
+                    return
                 self.on_show_answer_click(e)
             return
         key_map = {

@@ -42,6 +42,7 @@ class ReviewCardsControl(RoutableScreenMixin, ft.Column):
         self._filtered_cards: list[ManagedReviewCard] = []
         self._rendered_count: int = 0
         self._search_version: int = 0
+        self._search_pending: bool = False
         self.show_more_button: ft.OutlinedButton | None = None
 
         self.expand = True
@@ -200,6 +201,8 @@ class ReviewCardsControl(RoutableScreenMixin, ft.Column):
         self._apply_search_and_render()
 
     def _apply_search_and_render(self) -> None:
+        self._search_version += 1
+        self._search_pending = False
         needle = self.search_query.strip().lower()
         pool = self._visible_pool()
         if needle:
@@ -438,6 +441,9 @@ class ReviewCardsControl(RoutableScreenMixin, ft.Column):
 
     def _remove_card_locally(self, card_id: str) -> None:
         self._tab_cards = [c for c in self._tab_cards if c.card_id != card_id]
+        if self._search_pending:
+            self._apply_search_and_render()
+            return
         self._filtered_cards = [c for c in self._filtered_cards if c.card_id != card_id]
 
         for index, ctrl in enumerate(self.cards_list_view.controls):
@@ -472,8 +478,10 @@ class ReviewCardsControl(RoutableScreenMixin, ft.Column):
         version = self._search_version
         page = self._get_page() if control_is_on_page(self) else None
         if page is not None and hasattr(page, "run_task"):
+            self._search_pending = True
             page.run_task(self._debounced_search, version)
         else:
+            self._search_pending = False
             self._apply_search_and_render()
 
     async def _debounced_search(self, version: int) -> None:
@@ -495,11 +503,12 @@ class ReviewCardsControl(RoutableScreenMixin, ft.Column):
     def did_mount(self):
         super().did_mount()
         if not self._ctrl_b_registered:
-            push_ctrl_b_action(self._get_page(), self._on_ctrl_b)
+            push_ctrl_b_action(self._get_page(), self._on_ctrl_b, owner=self)
             self._ctrl_b_registered = True
 
     def will_unmount(self):
         self._search_version += 1
+        self._search_pending = False
         if self._ctrl_b_registered:
             pop_ctrl_b_action(self._get_page(), self._on_ctrl_b)
             self._ctrl_b_registered = False

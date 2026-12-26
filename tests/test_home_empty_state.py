@@ -26,7 +26,6 @@ from learning_app.ui.components.content_tile import ContentTile
 from learning_app.ui.components.tiles_container import TilesContainer
 from learning_app.ui.layout_metrics import LayoutMetrics
 
-
 EMPTY_COPY = "Start by creating a set with the + button,\nor add the demo sets."
 
 

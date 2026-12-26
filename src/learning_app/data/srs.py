@@ -182,11 +182,9 @@ def schedule_next(
 def _hard_interval(reps: int, interval: int, overdue_days: int = 0) -> int:
     if reps == 0:
         return 1
-    if reps == 1:
-        if overdue_days > 0:
-            return max(3, round((interval + overdue_days / 4) * 1.2))
-        return 3
     effective = interval + overdue_days / 4
+    if reps == 1:
+        return max(3, interval + 1, round(effective * 1.2))
     return max(interval + 1, round(effective * 1.2))
 
 
@@ -199,11 +197,9 @@ def _good_interval(
 ) -> int:
     if reps == 0:
         return 1
-    if reps == 1:
-        if overdue_days > 0:
-            return max(6, hard_interval + 1, round((interval + overdue_days / 2) * ef))
-        return 6
     effective = interval + overdue_days / 2
+    if reps == 1:
+        return max(6, hard_interval + 1, round(effective * ef))
     return max(hard_interval + 1, round(effective * ef))
 
 
@@ -216,11 +212,9 @@ def _easy_interval(
 ) -> int:
     if reps == 0:
         return 4
-    if reps == 1:
-        if overdue_days > 0:
-            return max(8, good_interval + 1, round((interval + overdue_days) * ef * 1.3))
-        return 8
     effective = interval + overdue_days
+    if reps == 1:
+        return max(8, good_interval + 1, round(effective * ef * 1.3))
     return max(good_interval + 1, round(effective * ef * 1.3))
 
 
@@ -250,7 +244,7 @@ def _apply_interval_fuzz(
     if reps == 0:
         return hard_interval, good_interval, easy_interval
 
-    hard_floor = previous_interval + 1 if reps >= 2 else 3
+    hard_floor = max(3, previous_interval + 1) if reps == 1 else previous_interval + 1
     fuzzed_hard = (
         max(hard_floor, hard_interval + _fuzz_delta(hard_interval, f"{fuzz_seed}:hard"))
         if hard_interval >= FUZZ_MIN_INTERVAL_DAYS

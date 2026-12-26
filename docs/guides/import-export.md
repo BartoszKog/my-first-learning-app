@@ -65,7 +65,7 @@ name, not the temp path.
 | `requires_specific_actions` | `True` when save must use the repair path |
 | `has_statistics` | `True` when all stats columns look usable |
 | `data_type` | `"words"` or `"definitions"` when detected |
-| `name_suggestion` | Title stem only when the original name ends in `_words.csv` or `_definitions.csv`; otherwise empty |
+| `name_suggestion` | Display-title suggestion derived from the original name (`_words.csv`, `_definitions.csv`, or plain `.csv`), turning underscores into spaces and uppercasing only the first character |
 
 ### Errors versus warnings
 
@@ -165,6 +165,9 @@ by repair. These helpers do not write SQLite.
 Export tiles reuse the shared export `TilesContainer` from
 [Body registry](../concepts/body-registry.md). Choosing export on a tile builds CSV bytes from the database
 (`export_set_csv_bytes`: row index, statistics, and `checks`; no `card_id`),
+derives a readable filename from the set's current title via
+`build_export_file_name()` in `data/set_naming.py` (preserving spaces and
+letter casing plus `_{kind}.csv`),
 then calls `AppSession.get_export_csv_picker().save_file(..., src_bytes=...)`
 so Flet writes or downloads the bytes (required on web and mobile; also used
 on desktop). Per-set overrides stay on the set row and are not part of the

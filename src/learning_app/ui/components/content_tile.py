@@ -1,6 +1,5 @@
-import os
-
 import flet as ft
+from sqlalchemy.exc import SQLAlchemyError
 
 from learning_app.data.app_data import (
     delate_set,
@@ -13,12 +12,17 @@ from learning_app.data.app_data import (
 )
 from learning_app.data.constants import TITLE_MAX_LENGTH
 from learning_app.data.repository import export_set_csv_bytes
+from learning_app.data.set_naming import build_export_file_name, capitalize_first
+from learning_app.ui.app_session import AppSession
+from learning_app.ui.app_theme import AppTheme
 from learning_app.ui.layout_metrics import LayoutMetricsStore
 from learning_app.ui.navigation import push_view
 from learning_app.ui.page_functions import create_alert_dialog
-from learning_app.ui.app_session import AppSession
-from learning_app.ui.app_theme import AppTheme
-from learning_app.ui.route_paths import SET_EDIT_ROUTE, SET_LEARN_ROUTE, SET_SETTINGS_ROUTE
+from learning_app.ui.route_paths import (
+    SET_EDIT_ROUTE,
+    SET_LEARN_ROUTE,
+    SET_SETTINGS_ROUTE,
+)
 
 
 class ContentTile(ft.Card):
@@ -143,8 +147,8 @@ class ContentTile(ft.Card):
 
             title_field.error = None
 
-            title = title_field.value.strip().capitalize()
-            subtitle = (subtitle_field.value or "").strip().capitalize()
+            title = capitalize_first(title_field.value)
+            subtitle = capitalize_first(subtitle_field.value)
             update_set_metadata(self.file_name, title, subtitle)
             e.page.pop_dialog()
             if self.parent_container is not None:
@@ -309,9 +313,7 @@ class ContentTile(ft.Card):
 
     async def _export_file(self, page):
         picker = AppSession.get_export_csv_picker()
-        file_name = os.path.basename(self.file_name)
-        if not file_name.endswith(".csv"):
-            file_name += ".csv"
+        file_name = build_export_file_name(self.title, self.kind)
 
         try:
             src_bytes = export_set_csv_bytes(self.file_name)
@@ -331,10 +333,16 @@ class ContentTile(ft.Card):
             else:
                 message = f"Successfully exported set '{self.title}' to {destination_path}."
             page.show_dialog(ft.SnackBar(ft.Text(message)))
-        except Exception as ex:
+        except (
+            ft.FletException,
+            SQLAlchemyError,
+            OSError,
+            RuntimeError,
+            ValueError,
+        ) as ex:
             create_alert_dialog(
                 page=page,
                 title="Export error",
-                content=f"Failed to export file:\n{str(ex)}",
+                content=f"Failed to export file:\n{ex!s}",
                 close_button_text="OK",
             )

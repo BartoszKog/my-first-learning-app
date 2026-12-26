@@ -3,6 +3,7 @@ import flet as ft
 from learning_app.data.app_data import sanitize_file_name
 from learning_app.data.constants import TITLE_MAX_LENGTH
 from learning_app.data.demo_sets import allocate_unique_set_basename
+from learning_app.data.set_naming import capitalize_first
 from learning_app.ui.layout_metrics import LayoutMetrics
 from learning_app.ui.navigation import go_back, push_view
 from learning_app.ui.page_functions import create_alert_dialog
@@ -96,7 +97,7 @@ class CreateSetMenu(RoutableScreenMixin, ft.Column):
             sanitized_title = sanitize_file_name(self.title_field.value, kind)
             new_file_name = allocate_unique_set_basename(sanitized_title)
 
-            title = self.title_field.value.strip().capitalize()
-            subtitle = (self.subtitle_field.value or "").strip().capitalize()
+            title = capitalize_first(self.title_field.value)
+            subtitle = capitalize_first(self.subtitle_field.value)
 
             push_view(e.page, SET_EDIT_ROUTE, file=new_file_name, title=title, subtitle=subtitle)

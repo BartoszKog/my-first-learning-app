@@ -4,14 +4,15 @@ from pathlib import Path
 
 import flet as ft
 
-from learning_app.data.csv_processor import CSVProcessor
 from learning_app.data.constants import TITLE_MAX_LENGTH
-from learning_app.ui.components.tiles_container import TilesContainer
+from learning_app.data.csv_processor import CSVProcessor
+from learning_app.data.set_naming import capitalize_first
 from learning_app.ui.app_chrome import AppChrome
+from learning_app.ui.app_session import AppSession
 from learning_app.ui.body_registry import BodyRegistry
+from learning_app.ui.components.tiles_container import TilesContainer
 from learning_app.ui.layout_metrics import LayoutMetrics, is_android_platform
 from learning_app.ui.page_functions import create_alert_dialog
-from learning_app.ui.app_session import AppSession
 from learning_app.ui.routable_screen import RoutableScreenMixin
 
 
@@ -113,6 +114,7 @@ class ImportExportControl(RoutableScreenMixin, ft.Container):
             BodyRegistry.set_export(self.tiles_of_sets)
         else:
             self.tiles_of_sets = BodyRegistry.get_export()
+            self.tiles_of_sets.refresh_content()
 
         self.export_tip = ft.Text("Choose a set to export.")
         self.export_controls = ft.Column(
@@ -188,7 +190,11 @@ class ImportExportControl(RoutableScreenMixin, ft.Container):
         self.tiles_of_sets.apply_flex_layout(metrics)
         self.__show_search_button(self.tabs.selected_index == 1)
 
-    def __make_layout_for_chosen_file(self, selected_file: str = None, selected_file_path: str = None):
+    def __make_layout_for_chosen_file(
+        self,
+        selected_file: str | None = None,
+        selected_file_path: str | None = None,
+    ):
         # assert that shows invalid call of the method
         # when selected_file is not None, selected_file_path must be not None too
         assert selected_file is None or selected_file_path is not None, "selected_file_path must be not None when selected_file is not None"
@@ -311,7 +317,7 @@ class ImportExportControl(RoutableScreenMixin, ft.Container):
 
             if validation_result["is_valid"]:
                 suggestion = (validation_result["name_suggestion"] or "")[:TITLE_MAX_LENGTH]
-                self.title_field.value = suggestion.capitalize() if suggestion else ""
+                self.title_field.value = capitalize_first(suggestion)
                 self.subtitle_field.value = ""
                 self.__make_layout_for_chosen_file(file.name, resolved_path)
                 self.__set_validation_properties(validation_result)
@@ -333,6 +339,7 @@ class ImportExportControl(RoutableScreenMixin, ft.Container):
     def __layout_after_adding_set(self):
         self.chosen_file = None
         self.chosen_file_path = None
+        self.tiles_of_sets.refresh_content()
         self.__make_layout_before_chosen_file()
         self.__android_center_import_controls_alignment()
         self.page.show_dialog(ft.SnackBar(ft.Text("Set has been added successfully.")))
@@ -361,8 +368,8 @@ class ImportExportControl(RoutableScreenMixin, ft.Container):
             assert self.chosen_file_path is not None, "chosen_file_path must be not None"
             chosen_file_path = self.chosen_file_path
             chosen_file = self.chosen_file
-            title = self.title_field.value.strip().capitalize()
-            subtitle = (self.subtitle_field.value or "").strip().capitalize()
+            title = capitalize_first(self.title_field.value)
+            subtitle = capitalize_first(self.subtitle_field.value)
             validation_data_type = self.validation_data_type
             validation_warnings = self.validation_warnings
 

@@ -265,8 +265,11 @@ longer delete a database set because its CSV is missing.
 
 Import, export, and the demo templates under `src/assets/demos/` still use
 this shape. `get_kind_of_file_and_validate()` enforces the `_words.csv` or
-`_definitions.csv` suffix. `sanitize_file_name()` strips non-alphanumeric
-characters and appends the kind suffix when creating a basename.
+`_definitions.csv` suffix. Shared naming helpers live in `data/set_naming.py`:
+`sanitize_file_name()` strips any trailing set/CSV suffix and non-alphanumeric
+characters before appending the kind suffix (falling back to `set` when empty)
+for internal basenames, while `build_export_file_name()` derives a readable
+export filename (preserving spaces and casing) from the set's current title.
 
 ### Words
 

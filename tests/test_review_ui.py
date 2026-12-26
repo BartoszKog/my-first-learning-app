@@ -1311,7 +1311,7 @@ def test_weekly_chart_cap_line_only_in_new_review_mode_and_extends_without_overl
     assert bars_row.width == WeeklyReviewBarChart._MAX_PLOT_WIDTH
     assert bars_row.left > 0
     assert wide_stack.width == pytest.approx(bars_row.width + 2 * bars_row.left)
-    assert cap_line.left == bars_row.left
+    assert cap_line.left == 0
     assert cap_line.right == 0
 
     # 3. Medium width with room for symmetric margins (380px): keeps equal left/right margins
@@ -1322,7 +1322,7 @@ def test_weekly_chart_cap_line_only_in_new_review_mode_and_extends_without_overl
     assert bars_row_m.left > 0
     assert bars_row_m.width == pytest.approx(380 - 2 * bars_row_m.left)
     assert cap_label_m.right == 0
-    assert cap_line_m.left == bars_row_m.left
+    assert cap_line_m.left == 0
     assert cap_line_m.right == 0
 
     # 4. Phone width without room for symmetric margins (284px = 390px viewport, and 228px = 320px):

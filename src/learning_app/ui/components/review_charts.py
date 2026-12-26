@@ -485,7 +485,7 @@ class WeeklyReviewBarChart(ft.Column):
             cap_label_bottom = min(stage_height - 14, cap_bottom + 2)
             stack_layers.append(
                 ft.Container(
-                    left=left_balance,
+                    left=0,
                     right=0,
                     bottom=cap_bottom,
                     height=1,

@@ -67,6 +67,14 @@ The app stores each set in a local database. Import and export use these column 
 - `word_to_learn`: whether the word requires learning (boolean)
 - `checks`: how many times the card was graded (integer, optional on import)
 
+# Daily SRS Reviews
+
+Once a card reaches **Known** (`1/1/0`), it automatically enters **Daily reviews** starting the next study day (study days roll over at 04:00 local time):
+
+- **Flashcard sessions**: Reveal the answer and rate your recall with **Again**, **Hard**, **Good**, or **Easy** (SM-2 spaced repetition). On desktop you can press `Space` / `Ctrl+Enter` to reveal, `1`–`4` to rate, `Ctrl+Z` to undo, and `Ctrl+S` to pronounce definition words.
+- **Daily limits & Review more**: Configure daily new-card and review-card caps in **Settings**, or continue past the daily cap using **Review more**.
+- **Flexible management**: Include or exclude entire sets (in **Daily reviews** or **Set settings**), exclude or restore individual cards, and view streaks, maturity, retention, and 14-day forecast charts. Existing review schedules are kept even if you edit card text or reset a set's learning progress.
+
 ## Import File Formats
 
 Import and export use two CSV shapes:

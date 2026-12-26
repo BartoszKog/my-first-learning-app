@@ -21,6 +21,7 @@ Shared instructions for AI coding agents working on **Word Learning Application*
 | Preferences, SQLite store, app session | `docs/guides/state-and-persistence.md`, `docs/architecture/data-and-storage.md` |
 | CSV import / export validation | `docs/guides/import-export.md` |
 | Queuing & learning algorithm | `docs/concepts/learning-algorithm.md` |
+| Daily SRS flashcard reviews | `docs/concepts/daily-reviews.md` |
 
 ## Project & Mobile Guardrails
 

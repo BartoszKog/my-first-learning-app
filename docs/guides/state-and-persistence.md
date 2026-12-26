@@ -136,9 +136,10 @@ await storage.set("theme_mode", ft.ThemeMode.DARK.value)
 theme_mode = await storage.get("theme_mode")
 ```
 
-Theme mode, background-shade, TTS, and learn-retry keys are the preference
-consumers today; see [Theming](#theming), [Text to speech](#text-to-speech),
-and [Learning](#learning) below.
+Theme mode, background-shade, TTS, learn-session, and daily-review keys are the
+preference consumers today; see [Theming](#theming),
+[Text to speech](#text-to-speech), [Learning](#learning), and
+[Daily reviews](#daily-reviews) below.
 Keep large domain data and temporary controls out of this store.
 
 ## Theming
@@ -147,14 +148,18 @@ Theme **mode** and **content background** are preference-backed and owned at
 runtime by `AppTheme` in `ui/app_theme.py`. The Settings screen
 (`SettingsControl` / `BackgroundShadeSlider` in
 `ui/screens/settings_control.py`) is the UI that edits them. The same screen
-also hosts **Defaults** / **Restore defaults** (resets the preference keys documented on that page and does not modify learning sets, their per-set overrides, demo install, or card progress), **Text to speech** (language, auto-speak, and word-list speakers; see
-[Text to speech](#text-to-speech)), **Learning** (retry until correct; see
-[Learning](#learning)), and **Demo sets** (install bundled samples
-via `install_demo_sets()`; that path writes the database, not
-preferences — see
-[Demo sets](../architecture/data-and-storage.md#demo-sets)). Startup
-restores theme before the first route so Home does not flash the wrong look;
-see [Startup](../architecture/startup.md).
+also hosts **Defaults** / **Restore defaults** (resets every preference key
+documented on that page, including daily review limits, and does not modify
+learning sets, their per-set overrides, `include_in_reviews`, demo install, or
+card/SRS progress), **Text to speech** (language, auto-speak, and word-list
+speakers; see [Text to speech](#text-to-speech)), **Learning** (retry until
+correct, example sentences, and queue sizes; see [Learning](#learning)),
+**Daily reviews** (new-card and total-review daily limits; see
+[Daily reviews](#daily-reviews)), and **Demo sets** (install bundled samples
+via `install_demo_sets()`; that path writes the database, not preferences — see
+[Demo sets](../architecture/data-and-storage.md#demo-sets)). Startup restores
+theme before the first route so Home does not flash the wrong look; see
+[Startup](../architecture/startup.md).
 
 ### Preference keys
 
@@ -287,6 +292,39 @@ clamped to the minimum or maximum.
 - API: [Learn preferences](../reference/learn_preferences.md),
   [Set settings](../reference/set_settings.md)
 
+## Daily reviews {#daily-reviews}
+
+Daily SRS flashcard caps are owned at runtime by `ReviewPreferences` in
+`ui/review_preferences.py` and edited under **Daily reviews** on `/settings`
+(and reset by **Restore defaults**). Unlike learning-queue settings, daily
+review caps are app-wide — individual sets do not override them. Instead, each
+set has a separate database flag (`learning_set.include_in_reviews`) toggled on
+`/set/settings` or `/review/sets`.
+
+When `daily_new_limit` is set higher than `daily_review_limit`, Settings shows
+an inline amber warning noting that total daily sessions remain capped at
+`daily_review_limit`.
+
+### Preference keys
+
+| Key | Role |
+| --- | --- |
+| `review_daily_new_limit` | integer string; max never-reviewed `Known` cards introduced per study day (0–50, default 15) |
+| `review_daily_review_limit` | integer string; soft daily cap on total review cards per study day (10–200, default 50) |
+
+Missing keys are seeded in `ReviewPreferences.load_from_preferences()` (`15`
+and `50`). Unparseable values fall back to the defaults; out-of-range integers
+are clamped to the allowed range.
+
+### Related
+
+- Screens: `/settings`, `/review`, `/review/sets`, `/set/settings` in
+  [Routing and screens](../architecture/routing-and-screens.md)
+- Scheduling rules: [Daily SRS reviews](../concepts/daily-reviews.md)
+- APIs: [Review preferences](../reference/review_preferences.md),
+  [Review service](../reference/review_service.md),
+  [SRS scheduler](../reference/srs.md)
+
 ## Where `BodyRegistry` fits
 
 `BodyRegistry` in `ui/body_registry.py` stores only the active
@@ -297,15 +335,19 @@ preferences, route parameters, form state, or general domain data. See
 
 ## Where set data fits
 
-Sets, cards, visits, and learning statistics belong in `learning.sqlite`,
-reached through `data/app_data.py` and `data/repository.py`. Per-set learning
-and speech overrides are nullable columns on the set (`data/set_settings.py`),
-not preference keys. Resetting progress uses `set_default_progress`; deleting a
-set uses `delate_set`. During a learn session, queue and answer transitions
-live on `AppData` — not in `AppSession`. Retry and queue size for that
-session are the set's effective values.
-See [Data and storage](../architecture/data-and-storage.md) and
-[Learning algorithm](../concepts/learning-algorithm.md).
+Sets, cards, visits, learning statistics, and SRS review schedules/history
+belong in `learning.sqlite`, reached through `data/app_data.py`,
+`data/repository.py`, and `data/review_service.py`. Per-set learning and
+speech overrides are nullable columns on the set (`data/set_settings.py`), not
+preference keys; `include_in_reviews` is a set-level boolean column. Resetting
+progress uses `set_default_progress` (which leaves `card_review` schedules
+alone); deleting a set uses `delate_set` (which cascades to `card`,
+`set_opened`, `card_review`, and `review_log`). During a learn session, queue
+and answer transitions live on `AppData` — not in `AppSession`. Retry and queue
+size for that session are the set's effective values.
+See [Data and storage](../architecture/data-and-storage.md),
+[Learning algorithm](../concepts/learning-algorithm.md), and
+[Daily SRS reviews](../concepts/daily-reviews.md).
 
 For generated contracts, see the
 [App session API](../reference/app_session.md),
@@ -314,11 +356,14 @@ For generated contracts, see the
 [TTS preferences API](../reference/tts_preferences.md),
 [TTS API](../reference/tts.md),
 [Learn preferences API](../reference/learn_preferences.md),
+[Review preferences API](../reference/review_preferences.md),
 [Set settings API](../reference/set_settings.md),
 [Body registry API](../reference/body_registry.md),
 [File path manager API](../reference/file_path_manager.md),
 [Models API](../reference/models.md),
 [Repository API](../reference/repository.md),
+[SRS scheduler API](../reference/srs.md),
+[Review service API](../reference/review_service.md),
 [App data API](../reference/app_data.md),
 [Constants API](../reference/constants.md), and
 [CSV processor API](../reference/csv_processor.md).

@@ -117,6 +117,7 @@ nav:
       - Chrome and wrappers: concepts/chrome-and-wrappers.md
       - Body registry: concepts/body-registry.md
       - Learning algorithm: concepts/learning-algorithm.md
+      - Daily SRS reviews: concepts/daily-reviews.md
       - UI components: concepts/ui-components.md
   - API Reference:
       - Overview: reference/index.md
@@ -141,12 +142,15 @@ nav:
           - App theme: reference/app_theme.md
           - TTS preferences: reference/tts_preferences.md
           - Learn preferences: reference/learn_preferences.md
+          - Review preferences: reference/review_preferences.md
       - Data & learning:
           - File path manager: reference/file_path_manager.md
           - Models: reference/models.md
           - Repository: reference/repository.md
           - App data: reference/app_data.md
           - Set settings: reference/set_settings.md
+          - SRS scheduler: reference/srs.md
+          - Review service: reference/review_service.md
           - Constants: reference/constants.md
           - CSV processor: reference/csv_processor.md
           - Answer diff: reference/answer_diff.md

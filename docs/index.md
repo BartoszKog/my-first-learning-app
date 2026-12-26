@@ -94,7 +94,8 @@ To clone the repo and run the app or docs locally, see
 | [Chrome and wrappers](concepts/chrome-and-wrappers.md) | Shared shell chrome (config + live `AppChrome` / drawer) and body wrappers. |
 | [Body registry](concepts/body-registry.md) | Why home and export reuse one `TilesContainer` instance. |
 | [Learning algorithm](concepts/learning-algorithm.md) | How `AppData` draws practice groups and saves answers. |
-| [UI components](concepts/ui-components.md) | Tiles, learn fields, edit cards, and search controls. |
+| [Daily SRS reviews](concepts/daily-reviews.md) | SM-2 scheduling, enrollment on Known, daily caps, and progress charts. |
+| [UI components](concepts/ui-components.md) | Tiles, learn fields, edit cards, review charts, and search controls. |
 
 ## Project layout
 
@@ -108,10 +109,12 @@ src/
       greetings.py          # AppBar greeting text
     data/
       file_path_manager.py  # storage roots, learning.sqlite, csv_files, tts_cache
-      models.py             # SQLite tables: set, card, visit, migrated CSV
+      models.py             # SQLite tables: set, card, visit, migrated CSV, card_review, review_log
       repository.py         # engine, CRUD, visits, startup CSV copy
       app_data.py           # public catalog API, load/save, AppData session
       set_settings.py       # per-set learning and TTS overrides on the set row
+      srs.py                # pure SM-2 scheduler, overdue scaling, interval fuzzing
+      review_service.py     # SRS enrollment, daily queue, grading, undo, stats
       constants.py          # column enums, checks, card_id, MAX_ROWS, import messages
       csv_processor.py      # import validation and save into the database
       demo_sets.py          # bundled demo registry, reserved names, install
@@ -137,6 +140,7 @@ src/
       app_theme.py          # theme mode and page bgcolor
       tts_preferences.py    # app-default TTS language, auto-speak, and speakers
       learn_preferences.py  # app-default retry flag and practice-queue sizes
+      review_preferences.py # daily SRS new-card and review-card limits
       screens/              # application screens (+ _screen_template.py)
       components/           # reusable controls
 tests/                      # pytest / flet test (not packaged into the app)

@@ -42,7 +42,7 @@ when one exists.
 | `checks` | int | Graded Checks (`mistakes = checks - correct_answers`) |
 | `streak` | int | Consecutive correct answers; reset to `0` on a wrong Check |
 | `last_checked_step` | int | Set `practice_step` of the last graded Check (`0` if never checked) |
-| `last_checked_at` | datetime | UTC timestamp of the last graded Check (for future SRS scheduling) |
+| `last_checked_at` | datetime | UTC timestamp of the last graded Check (daily SRS schedules live separately in `card_review`) |
 
 Developers often write the three booleans as `good_answer` /
 `good_answers_in_a_row` / `word_to_learn`, abbreviated `G/S/W` or as a
@@ -53,12 +53,13 @@ Developers often write the three booleans as `good_answer` /
 | Unknown | `0/0/1` | Failed recently; marked to learn (`streak == 0`) |
 | Unverified | `0/0/0` | Not yet confirmed through practice (`streak == 0`) |
 | Unconfirmed known | `1/0/0`, `1/0/1`, `1/1/1` | Correct recently (`streak` 1 or 2) but not yet Known |
-| Known | `1/1/0` | Required consecutive streak reached (2 without mistakes, 3 after a mistake) |
+| Known | `1/1/0` | Required consecutive streak reached (2 without mistakes, 3 after a mistake); auto-enrolled into [Daily SRS reviews](daily-reviews.md) starting tomorrow |
 
 `number_of_known_words()` counts the Known triple. Progress reset uses
 module-level `set_default_progress(file_name)`, which sets the four columns,
 `checks`, `streak`, `last_checked_step`, `last_checked_at`, and the set's
-`practice_step` back to their defaults. Visit rows stay.
+`practice_step` back to their defaults. Visit rows and existing `card_review`
+SRS schedules stay.
 
 ## Drawing a practice group
 
@@ -227,9 +228,10 @@ Settings or in that set's settings.
 | `number_of_all_words()` | Total rows in the loaded set |
 | `progress_points()` / `max_progress_points()` | Weighted learn-menu bar value and its maximum, in tenth-word units |
 | `are_all_words_learned()` | `True` when known count equals total |
+| `is_one_correct_from_known(index=None)` | `True` when one more correct answer would mark the row Known (`1/0/0` or `1/1/1`), used for the blue Known hint |
 | `get_set_learn_progress(file_name)` | Module helper: `(units, max_units)` in tenth-word weights for Home tiles and the learn-menu bar |
 | `refresh()` | Reload the set and `practice_step` from the database into `words` after an external reset |
-| `set_default_progress(file_name)` | Module helper: wipe card stats, scheduling fields, and `practice_step`; visits stay |
+| `set_default_progress(file_name)` | Module helper: wipe card stats, scheduling fields, and `practice_step`; visits and SRS schedules stay |
 
 `get_set_learn_progress` does not start a learn session. Both it and
 `progress_points()` call `count_progress_units`: Known `1/1/0` rows count as
@@ -255,6 +257,7 @@ Learn UI uses `are_all_words_learned()` before starting a session and may offer
 | Practice-queue size | Effective set `queue_size`; `NULL` uses `LearnPreferences`; `draw_index_group` reads it |
 | Example sentence mode | Effective set `example_mode`; `NULL` uses `LearnPreferences`; `WordDefinitionField` reads it |
 | Open visit counters | `set_opened`, updated with the graded card while `/set/learn` is on the stack |
+| Daily SRS schedules after Known | `data/srs.py` and `data/review_service.py` — see [Daily SRS reviews](daily-reviews.md) |
 | Presenting fields / buttons | `ui/components/` learn controls and `WordListMenu` |
 | Transient UI chrome lock | `AppSession` — never learning statistics |
 
@@ -264,6 +267,7 @@ changed outside the session.
 
 ## Continue reading
 
+- [Daily SRS reviews](daily-reviews.md)
 - [Data and storage](../architecture/data-and-storage.md)
 - [UI components](ui-components.md)
 - [State and persistence](../guides/state-and-persistence.md)

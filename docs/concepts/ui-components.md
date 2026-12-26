@@ -13,9 +13,10 @@ rules are in [Learning algorithm](learning-algorithm.md).
 
 | Need | Look at |
 | --- | --- |
-| List sets and tile actions | Tiles |
+| List sets, daily review entry, and tile actions | Tiles |
 | Learn menu / session UI | Learn fields |
 | Create or edit set rows | Edit cards |
+| SRS progress and forecast charts | Review charts |
 | Search bar over tiles | Search control |
 
 There is no per-component API Reference page. Prefer this map plus the source
@@ -26,10 +27,17 @@ files under `ui/components/`.
 | Class | Source | Role |
 | --- | --- | --- |
 | `TilesContainer` | `ui/components/tiles_container.py` | Scrollable list of set tiles; Home and export modes |
+| `DailyReviewTile` | `ui/components/daily_review_tile.py` | Pinned Home entry card summarizing today's SRS queue and opening `/review` |
 | `ContentTile` | `ui/components/content_tile.py` | One catalog entry and its actions |
 
 `TilesContainer` loads the catalog through `get_file_names_and_titles`, builds
 `ContentTile` children, and supports search filtering / focus used by Search.
+In Home mode it pins a `DailyReviewTile` above the set cards (hidden during
+in-place search and in export mode) showing the ready count, compact due/new
+pills on narrow phones or breakdown text on wider screens, and opening
+`/review` (or launching a session directly). Keep `DailyReviewTile` and
+`ContentTile` `ListTile` padding aligned so leading and trailing icons form
+straight vertical columns.
 A session-scoped sort dropdown (last used, date created newest-first, title,
 use count) sits above the tiles outside search mode; Home and export stay in
 sync via `BodyRegistry` when both are on-page. Home registers the container
@@ -38,7 +46,8 @@ with `BodyRegistry`; Import/Export does the same for export mode.
 On Home, `ContentTile` also draws a bottom progress strip from
 `get_set_learn_progress()` — the same weighted tenth-word progress as the
 learn-menu bar. Export tiles omit the strip. Returning to Home refreshes the
-shared `TilesContainer` so those bars stay current after a learn session.
+shared `TilesContainer` so both `DailyReviewTile` and those bars stay current
+after a learn or review session.
 
 `ContentTile` opens learn, edit, or set settings via `push_view`, and offers
 menu actions such as reset progress (`set_default_progress`), delete
@@ -48,7 +57,7 @@ picking a set to save out rather than full Home management. Export copies the
 set CSV only (built from the database, including `checks`). Per-set overrides stay on the set row.
 
 ```text
-learning.sqlite → TilesContainer → ContentTile → learn / edit / set settings / delete / export
+learning.sqlite → TilesContainer → DailyReviewTile (/review) + ContentTile (learn / edit / set settings / delete / export)
 ```
 
 ## Learn fields
@@ -164,6 +173,22 @@ dialog on back); the buttons show shortcut tooltips. Prefer extending
 `{}` with a word or phrase inside. The preview highlights each gap. A blank
 field means the card has no example.
 
+## Review charts
+
+| Class | Source | Role |
+| --- | --- | --- |
+| `WeeklyReviewBarChart` | `ui/components/review_charts.py` | 7-day stacked progress chart (Ratings vs New/Review mode with daily cap line + tomorrow forecast) |
+| `MaturityDonutChart` | same | Donut breakdown of active cards (New, Young, Mature >= 21d) |
+| `ActivityHeatmap` | same | Calendar consistency heatmap scaling in 3-week steps with viewport width |
+| `RetentionSummaryBar` | same | 30-day non-`Again` retention rate and rating split bar |
+| `ForecastBarChart` | same | 14-day projected due + planned new workload chart |
+
+`ReviewHubControl` (`/review`) embeds `WeeklyReviewBarChart` for a quick glance,
+while `ReviewStatsControl` (`/review/stats`) composes all five charts in a
+centered, width-constrained `ListView`. All charts consume
+`ReviewProgressStats` from `data/review_service.py` and adapt colors to
+`AppTheme`.
+
 ## Search control
 
 | Class | Source | Role |
@@ -187,9 +212,11 @@ as the search close button, without popping the shell route.
 | Which route hosts which body | `route_registry` / screen map |
 | Shared Home/export tile instance | `BodyRegistry` |
 | Practice queue and stats | `AppData` |
+| Daily SRS schedules, queues, and stats | `data/srs.py` and `data/review_service.py` |
 | Learn-session retry and queue size | Effective set value on the set row; `NULL` uses `LearnPreferences`. Check and `draw_index_group` read it |
+| Daily SRS new/review caps | `ReviewPreferences` (`SharedPreferences`); per-set inclusion lives on `learning_set.include_in_reviews` |
 | TTS language, auto-speak, word-list speakers | Effective set value; `NULL` uses `TtsPreferences` |
-| Tile list / learn loop / edit cards | `ui/components/` |
+| Tile list / learn loop / edit cards / review charts | `ui/components/` |
 | Screen chrome and navigation | Shell chrome + navigation helpers |
 
 ## Continue reading
@@ -197,5 +224,6 @@ as the search close button, without popping the shell route.
 - [Routing and screens](../architecture/routing-and-screens.md)
 - [Body registry](body-registry.md)
 - [Learning algorithm](learning-algorithm.md)
+- [Daily SRS reviews](daily-reviews.md)
 - [Layout](../guides/layout.md)
 - [Import and export](../guides/import-export.md)

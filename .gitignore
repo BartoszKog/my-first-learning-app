@@ -190,3 +190,12 @@ storage/
 
 # temporary mobile UI audit screenshots
 .ui_snapshots/
+
+# Android signing
+*.jks
+*.keystore
+*.p12
+*.pfx
+*.jks.base64
+*.keystore.base64
+key.properties

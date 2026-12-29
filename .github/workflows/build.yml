@@ -16,19 +16,23 @@ env:
   FLET_CLI_NO_RICH_OUTPUT: 1
 
 permissions:
-  contents: write # Required to create tags and releases
+  contents: read
 
 jobs:
-  check-and-release:
-    name: Check Version & Release
+  check-version:
+    name: Check Version
     runs-on: ubuntu-latest
-    timeout-minutes: 120
+    timeout-minutes: 10
+    outputs:
+      version: ${{ steps.extract.outputs.version }}
+      build_num: ${{ steps.extract.outputs.build_num }}
+      exists: ${{ steps.check_tag.outputs.exists }}
 
     steps:
       - name: Checkout repository
         uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
         with:
-          fetch-depth: 0
+          fetch-depth: 1
 
       - name: Extract project info
         id: extract
@@ -43,26 +47,45 @@ jobs:
 
       - name: Check if tag exists
         id: check_tag
+        env:
+          RELEASE_VERSION: ${{ steps.extract.outputs.version }}
         run: |
-          VERSION="${{ steps.extract.outputs.version }}"
           # Exact ref match — avoids prefix false positives (e.g. v1.0 vs v1.0.3).
-          if git ls-remote --exit-code --tags origin "refs/tags/${VERSION}" >/dev/null 2>&1; then
-            echo "Tag ${VERSION} already exists. Skipping build."
+          if git ls-remote --exit-code --tags origin "refs/tags/${RELEASE_VERSION}" >/dev/null 2>&1; then
+            echo "Tag ${RELEASE_VERSION} already exists. Skipping build."
             echo "exists=true" >> "$GITHUB_OUTPUT"
           else
             echo "New version detected. Proceeding with build."
             echo "exists=false" >> "$GITHUB_OUTPUT"
           fi
 
+  release:
+    name: Build & Release APK
+    needs: check-version
+    if: needs.check-version.outputs.exists == 'false'
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    environment: release
+    permissions:
+      contents: write # Required to create tags and releases
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
+        with:
+          fetch-depth: 0
+
       - name: Extract changelog for this version
-        if: steps.check_tag.outputs.exists == 'false'
+        env:
+          RELEASE_VERSION: ${{ needs.check-version.outputs.version }}
         run: |
           python3 <<'PY'
+          import os
           import pathlib
           import re
           import sys
 
-          version = "${{ steps.extract.outputs.version }}".removeprefix("v")
+          version = os.environ["RELEASE_VERSION"].removeprefix("v")
           text = pathlib.Path("CHANGELOG.md").read_text(encoding="utf-8")
           pattern = rf"(?ms)^## \[{re.escape(version)}\][^\n]*\n.*?(?=^## \[|^\[|\Z)"
           match = re.search(pattern, text)
@@ -76,14 +99,22 @@ jobs:
           print(notes)
           PY
 
+      - name: Validate Android signing secrets
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+        run: |
+          if [ -z "$ANDROID_KEYSTORE_BASE64" ] || [ -z "$ANDROID_KEYSTORE_PASSWORD" ]; then
+            echo "::error::Missing Android signing secrets. Set ANDROID_KEYSTORE_BASE64 and ANDROID_KEYSTORE_PASSWORD (and optionally ANDROID_KEY_PASSWORD and ANDROID_KEY_ALIAS) in Repository Settings -> Environments -> release (or Secrets and variables -> Actions)."
+            exit 1
+          fi
+
       - name: Setup uv
-        if: steps.check_tag.outputs.exists == 'false'
         uses: astral-sh/setup-uv@d0cc045d04ccac9d8b7881df0226f9e82c39688e # v6
         with:
           enable-cache: true
 
       - name: Cache Flutter / Android / Flet toolchains
-        if: steps.check_tag.outputs.exists == 'false'
         uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
         with:
           path: |
@@ -97,16 +128,50 @@ jobs:
           restore-keys: |
             flet-apk-${{ runner.os }}-
 
+      - name: Prepare Android signing keystore
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+        run: |
+          umask 077
+          KEYSTORE_PATH="${RUNNER_TEMP:?}/upload-keystore.jks"
+          printf '%s' "$ANDROID_KEYSTORE_BASE64" | tr -d '[:space:]' | base64 --decode > "$KEYSTORE_PATH"
+          chmod 600 "$KEYSTORE_PATH"
+
+          if [ ! -s "$KEYSTORE_PATH" ]; then
+            echo "::error::Decoded Android keystore is empty. Verify ANDROID_KEYSTORE_BASE64."
+            exit 1
+          fi
+
+          ALIAS="${ANDROID_KEY_ALIAS:-upload}"
+          if command -v keytool >/dev/null 2>&1; then
+            if ! keytool -list -keystore "$KEYSTORE_PATH" -alias "$ALIAS" -storepass:env ANDROID_KEYSTORE_PASSWORD >/dev/null; then
+              echo "::error::Could not open Android keystore or find alias '${ALIAS}'. Verify ANDROID_KEYSTORE_BASE64, ANDROID_KEYSTORE_PASSWORD, and ANDROID_KEY_ALIAS."
+              exit 1
+            fi
+          fi
+
       - name: Build APK
-        if: steps.check_tag.outputs.exists == 'false'
-        run: uv run flet build apk --yes --verbose
+        env:
+          FLET_ANDROID_SIGNING_KEY_STORE: ${{ runner.temp }}/upload-keystore.jks
+          FLET_ANDROID_SIGNING_KEY_STORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          FLET_ANDROID_SIGNING_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD || secrets.ANDROID_KEYSTORE_PASSWORD }}
+          FLET_ANDROID_SIGNING_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS || 'upload' }}
+        run: uv run --frozen flet build apk --yes --verbose
+
+      - name: Clean up Android signing keystore
+        if: always()
+        run: |
+          if [ -n "${RUNNER_TEMP:-}" ]; then
+            rm -f "$RUNNER_TEMP/upload-keystore.jks"
+          fi
 
       - name: Create GitHub Release
-        if: steps.check_tag.outputs.exists == 'false'
         uses: softprops/action-gh-release@3bb12739c298aeb8a4eeaf626c5b8d85266b0e65 # v2
         with:
-          tag_name: ${{ steps.extract.outputs.version }}
-          name: Release ${{ steps.extract.outputs.version }}
+          tag_name: ${{ needs.check-version.outputs.version }}
+          name: Release ${{ needs.check-version.outputs.version }}
           body_path: RELEASE_NOTES.md
           files: build/apk/*.apk
           generate_release_notes: false

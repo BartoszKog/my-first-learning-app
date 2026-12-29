@@ -10,14 +10,11 @@ the set's `Card` learning columns.
 
 ```mermaid
 flowchart LR
-    Learn["Learn session reaches Known (1/1/0)"] --> Enroll["enroll_card_if_known (due tomorrow)"]
-    Enroll --> CR["card_review table"]
-    CR --> Queue["build_review_queue (daily caps)"]
-    Queue --> Session["ReviewSessionControl (/review/session)"]
-    Session -->|Again / Hard / Good / Easy| Grade["record_review_grade + SM-2"]
-    Grade --> CR
-    Grade --> Log["review_log table"]
-    Log --> Stats["get_review_progress_stats (/review/stats)"]
+    Learn["Known (1/1/0)<br/>enroll_card_if_known"] --> CR["card_review table"]
+    CR --> Queue["build_review_queue<br/>(daily caps)"]
+    Queue --> Session["ReviewSessionControl<br/>+ SM-2 grading"]
+    Session --> CR
+    Session --> Stats["review_log &<br/>/review/stats"]
 ```
 
 Set learning queue rules stay in [Learning algorithm](learning-algorithm.md).

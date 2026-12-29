@@ -76,6 +76,35 @@ jobs:
           print(notes)
           PY
 
+      - name: Prepare Android signing keystore
+        if: steps.check_tag.outputs.exists == 'false'
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+        run: |
+          if [ -z "$ANDROID_KEYSTORE_BASE64" ] || [ -z "$ANDROID_KEYSTORE_PASSWORD" ]; then
+            echo "::error::Missing Android signing secrets. Set ANDROID_KEYSTORE_BASE64 and ANDROID_KEYSTORE_PASSWORD (and optionally ANDROID_KEY_PASSWORD and ANDROID_KEY_ALIAS) in Repository Settings -> Secrets and variables -> Actions."
+            exit 1
+          fi
+
+          KEYSTORE_PATH="${{ runner.temp }}/upload-keystore.jks"
+          printf '%s' "$ANDROID_KEYSTORE_BASE64" | tr -d '\r\n ' | base64 --decode > "$KEYSTORE_PATH"
+          chmod 600 "$KEYSTORE_PATH"
+
+          if [ ! -s "$KEYSTORE_PATH" ]; then
+            echo "::error::Decoded Android keystore is empty. Verify ANDROID_KEYSTORE_BASE64."
+            exit 1
+          fi
+
+          ALIAS="${ANDROID_KEY_ALIAS:-upload}"
+          if command -v keytool >/dev/null 2>&1; then
+            if ! keytool -list -keystore "$KEYSTORE_PATH" -alias "$ALIAS" -storepass:env ANDROID_KEYSTORE_PASSWORD >/dev/null; then
+              echo "::error::Could not open Android keystore or find alias '${ALIAS}'. Verify ANDROID_KEYSTORE_BASE64, ANDROID_KEYSTORE_PASSWORD, and ANDROID_KEY_ALIAS."
+              exit 1
+            fi
+          fi
+
       - name: Setup uv
         if: steps.check_tag.outputs.exists == 'false'
         uses: astral-sh/setup-uv@d0cc045d04ccac9d8b7881df0226f9e82c39688e # v6
@@ -99,7 +128,16 @@ jobs:
 
       - name: Build APK
         if: steps.check_tag.outputs.exists == 'false'
+        env:
+          FLET_ANDROID_SIGNING_KEY_STORE: ${{ runner.temp }}/upload-keystore.jks
+          FLET_ANDROID_SIGNING_KEY_STORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          FLET_ANDROID_SIGNING_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD || secrets.ANDROID_KEYSTORE_PASSWORD }}
+          FLET_ANDROID_SIGNING_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS || 'upload' }}
         run: uv run flet build apk --yes --verbose
+
+      - name: Clean up Android signing keystore
+        if: always()
+        run: rm -f "${{ runner.temp }}/upload-keystore.jks"
 
       - name: Create GitHub Release
         if: steps.check_tag.outputs.exists == 'false'

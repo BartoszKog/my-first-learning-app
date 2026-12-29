@@ -180,7 +180,8 @@ def test_docs_mermaid_lr_diagrams_stay_compact() -> None:
                 violations.append(
                     f"{rel}:{start_line} has a horizontal LR/RL chain of "
                     f"{len(chain)}+ nodes ({' -> '.join(chain)}); "
-                    f"max is {MAX_HORIZONTAL_CHAIN} — switch to `flowchart TD`."
+                    f"max is {MAX_HORIZONTAL_CHAIN} — group steps to "
+                    f"<= {MAX_HORIZONTAL_CHAIN} nodes or switch to `flowchart TD`."
                 )
 
     assert not violations, "\n".join(violations)

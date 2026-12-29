@@ -32,6 +32,7 @@ Shared instructions for AI coding agents working on **Word Learning Application*
 - **Storage paths:** Resolve user files, SQLite DB, and TTS cache strictly through `FilePathManager` (`src/learning_app/data/file_path_manager.py`), never bare CWD-relative paths.
 - **Dependencies & mobile wheels:** Do **not** casually bump `pydantic`, `sqlmodel`, `SQLAlchemy`, or `greenlet` in `pyproject.toml` (pinned to wheels on `pypi.flet.dev` for mobile builds). When adding any new dependency, verify it is pure-Python or ships a compatible wheel on `pypi.flet.dev`.
 - **Docs verification:** Whenever you edit `docs/` or Python docstrings referenced by `mkdocstrings`, run `uv run mkdocs build` and ensure zero new warnings (no broken links, missing nav entries, or new `griffe` warnings on touched files).
+- **Mermaid diagrams (`docs/`):** Default to `flowchart TD` (top-down). Use `flowchart LR` / `RL` only when the longest horizontal chain has at most 5 short nodes (enforced by `tests/test_docs_mermaid.py`); for longer flows use `flowchart TD` so MkDocs Material does not shrink text to an unreadable size.
 
 ## Common Commands
 

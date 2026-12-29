@@ -9,7 +9,7 @@ own SQLite tables (`card_review` and `review_log`), completely decoupled from
 the set's `Card` learning columns.
 
 ```mermaid
-flowchart LR
+flowchart TD
     Learn["Learn session reaches Known (1/1/0)"] --> Enroll["enroll_card_if_known (due tomorrow)"]
     Enroll --> CR["card_review table"]
     CR --> Queue["build_review_queue (daily caps)"]

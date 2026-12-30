@@ -53,14 +53,17 @@ class FilePathManager:
         """
         cls.initialize()
         if cls._data_dir and os.path.dirname(file_name):
-            csv_dir = os.path.abspath(cls._csv_dir)
-            candidate = os.path.abspath(file_name)
+            csv_dir = os.path.realpath(cls._csv_dir)
+            candidate = os.path.realpath(file_name)
             try:
                 if os.path.commonpath([csv_dir, candidate]) == csv_dir and candidate != csv_dir:
                     return candidate
             except ValueError:
                 pass
-        return os.path.join(cls._csv_dir, os.path.basename(file_name))
+        basename = os.path.basename(file_name)
+        if basename in ("", ".", ".."):
+            raise ValueError(f"Invalid CSV file name: {file_name!r}")
+        return os.path.join(cls._csv_dir, basename)
 
     @classmethod
     def get_files_data_path(cls) -> str:

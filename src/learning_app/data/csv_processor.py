@@ -306,8 +306,8 @@ class CSVProcessor:
 
         file_name = CSVProcessor.__create_appropriate_file_name(file_name)
         df = CSVProcessor.__ensure_checks_column(df, keep_statistics=has_statistics and keep_statistics)
-        add_new_file(file_name, title, subtitle)
         save_set(df, file_name, prune_tts=True)
+        add_new_file(file_name, title, subtitle)
 
     @staticmethod
     def save_set_with_specific_actions(
@@ -407,8 +407,8 @@ class CSVProcessor:
         df = CSVProcessor.__make_index_from_zero_increasing_by_one(df)
 
         df = CSVProcessor.__ensure_checks_column(df, keep_statistics=has_statistics and keep_statistics)
-        add_new_file(file_name, title, subtitle)
         save_set(df, file_name, prune_tts=True)
+        add_new_file(file_name, title, subtitle)
         return information_after_processing
 
     @staticmethod

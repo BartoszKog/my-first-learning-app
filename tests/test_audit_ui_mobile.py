@@ -245,3 +245,75 @@ def test_edit_set_menu_scales_card_fields_on_wide_screens_via_tokens():
     menu.apply_layout(narrow)
     assert card.dict_word_fields[WordDefinitions.WORD.value].width == EDIT_CARD_FIELD_MIN_WIDTH
     assert added_card.example_field.width == EDIT_CARD_FIELD_MIN_WIDTH
+
+
+def test_review_session_scales_long_definition_font_on_narrow_screens():
+    """Long definitions (> 80 chars) on narrow phones (< 290px form_width) drop from TITLE_LARGE to 18px."""
+    from types import SimpleNamespace
+
+    from learning_app.ui.app_chrome import AppChrome
+    from learning_app.ui.route_paths import REVIEW_SESSION_ROUTE
+    from learning_app.ui.screens.review_session_control import ReviewSessionControl
+
+    long_def = (
+        "A deliberately long definition exceeding eighty characters so that narrow phone "
+        "screens scale its font down to keep Show answer visible above the fold."
+    )
+    df = pd.DataFrame(
+        [
+            {
+                WordDefinitions.DEFINITION.value: long_def,
+                WordDefinitions.WORD.value: "succinct",
+                EXAMPLE_SENTENCE_COLUMN: "",
+                StatsColumns.CORRECT_ANSWERS.value: 2,
+                StatsColumns.GOOD_ANSWER.value: True,
+                StatsColumns.GOOD_ANSWERS_IN_A_ROW.value: True,
+                StatsColumns.WORD_TO_LEARN.value: False,
+                CHECKS_COLUMN: 2,
+            }
+        ]
+    )
+    save_set(df, "LongDef_definitions.csv")
+    add_new_file("LongDef_definitions.csv", "Long Def", "")
+
+    prev_page = AppSession._page
+    prev_appbar = AppChrome._appbar
+    prev_bottom = AppChrome._bottom_appbar
+    AppChrome._appbar = ft.AppBar()
+    AppChrome._bottom_appbar = ft.BottomAppBar()
+    page = SimpleNamespace(
+        on_keyboard_event=None,
+        update=lambda: None,
+        show_dialog=lambda _d: None,
+        width=320,
+        height=568,
+        window=SimpleNamespace(width=320, height=568),
+        platform=None,
+        route=REVIEW_SESSION_ROUTE,
+        padding=None,
+        views=[],
+    )
+    AppSession.set_page(page)
+    try:
+        session = ReviewSessionControl(page=page, width=265.6)
+        narrow_def = session.card_body.controls[1]
+        assert isinstance(narrow_def, ft.Text)
+        assert narrow_def.size == 18
+
+        wide = LayoutMetrics(
+            viewport_width=390,
+            viewport_height=844,
+            body_width=339.3,
+            form_width=323.7,
+            settings_width=312.0,
+            content_height=792.0,
+            breakpoint="compact",
+        )
+        session.apply_layout(wide)
+        wide_def = session.card_body.controls[1]
+        assert isinstance(wide_def, ft.Text)
+        assert wide_def.theme_style == ft.TextThemeStyle.TITLE_LARGE
+    finally:
+        AppSession.set_page(prev_page)
+        AppChrome._appbar = prev_appbar
+        AppChrome._bottom_appbar = prev_bottom

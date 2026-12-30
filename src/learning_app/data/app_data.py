@@ -1012,27 +1012,3 @@ class AppData:
             for name in self.current_word_row[self.current_word_row.isnull()].index.tolist()
             if name not in hidden
         ]
-
-    @staticmethod
-    def create_data_file_words(file_name: str, title: str, subtitle: str = "") -> None:
-        """Create an empty set CSV and register it in the catalog.
-
-        Despite the historical name, ``file_name`` may be a words or
-        definitions set; the kind is taken from the suffix.
-
-        Args:
-            file_name: Target basename ending in ``_words.csv`` or
-                ``_definitions.csv``.
-            title: Catalog title.
-            subtitle: Optional catalog subtitle.
-        """
-        files_data_path = FilePathManager.get_files_data_path()
-        if not os.path.exists(files_data_path):
-            generate_empty_files_data()
-
-        kind = get_kind_of_file_and_validate(file_name)
-
-        df = create_empty_set(kind)
-        save_set(df, file_name)
-
-        add_new_file(file_name, title, subtitle)

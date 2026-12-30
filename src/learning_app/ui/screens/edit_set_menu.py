@@ -55,6 +55,7 @@ class EditSetMenu(RoutableScreenMixin, ft.Column):
         self._form_width = width
         self._ctrl_b_registered = False
         self._ctrl_s_registered = False
+        self._leaving = False
 
         self.kind = get_kind_of_file_and_validate(file_name)
 
@@ -256,6 +257,9 @@ class EditSetMenu(RoutableScreenMixin, ft.Column):
         return True
 
     def on_save_click(self, e):
+        if self._leaving:
+            return
+
         if not self.__validate_for_save(e):
             return
 
@@ -265,6 +269,9 @@ class EditSetMenu(RoutableScreenMixin, ft.Column):
         self.__save_changes(e, leave=False)
 
     def __save_changes(self, e, *, leave=False):
+        if self._leaving:
+            return
+
         def delete_row_at(df, index):
             if index is None:
                 return df
@@ -368,6 +375,7 @@ class EditSetMenu(RoutableScreenMixin, ft.Column):
         ))
 
         if leave:
+            self._leaving = True
             navigate_to(e.page, HOME_ROUTE)
         elif first_create_save:
             self.__reload_cards()
@@ -378,6 +386,8 @@ class EditSetMenu(RoutableScreenMixin, ft.Column):
         e.page.update()
 
     def __save_and_leave(self, e):
+        if self._leaving:
+            return
         if not self.__validate_for_save(e):
             return
         self.__save_changes(e, leave=True)

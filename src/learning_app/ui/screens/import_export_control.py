@@ -288,7 +288,7 @@ class ImportExportControl(RoutableScreenMixin, ft.Container):
             return file.path
         if not file.bytes:
             return None
-        suffix = Path(file.name).suffix or ".csv"
+        suffix = Path(file.name).suffix if file.name else ".csv"
         fd, temp_path = tempfile.mkstemp(suffix=suffix)
         with os.fdopen(fd, "wb") as temp_file:
             temp_file.write(file.bytes)
@@ -296,6 +296,7 @@ class ImportExportControl(RoutableScreenMixin, ft.Container):
 
     async def __pick_csv_file(self):
         was_mounted = control_is_on_page(self)
+        pending_temp_path: str | None = None
         try:
             files = await self.csv_file_selector.pick_files(
                 allow_multiple=False,
@@ -318,6 +319,8 @@ class ImportExportControl(RoutableScreenMixin, ft.Container):
             file = files[0]
             resolved_path = self.__resolve_picked_csv_path(file)
             is_temp_path = (not bool(file.path)) and bool(resolved_path)
+            if is_temp_path:
+                pending_temp_path = resolved_path
 
             if not resolved_path:
                 if self.__user_has_chosen_file():
@@ -339,6 +342,7 @@ class ImportExportControl(RoutableScreenMixin, ft.Container):
             if validation_result["is_valid"]:
                 old_temp = self._temp_csv_path
                 self._temp_csv_path = resolved_path if is_temp_path else None
+                pending_temp_path = None
                 if old_temp and old_temp != self._temp_csv_path:
                     self.__cleanup_temp_file(old_temp)
                 suggestion = (validation_result["name_suggestion"] or "")[:TITLE_MAX_LENGTH]
@@ -353,6 +357,7 @@ class ImportExportControl(RoutableScreenMixin, ft.Container):
             else:
                 if is_temp_path:
                     self.__cleanup_temp_file(resolved_path)
+                    pending_temp_path = None
                 if validation_result["errors"]:
                     error_title = "Errors" if len(validation_result["errors"]) > 1 else "Error"
                     create_alert_dialog(self.page, error_title, "\n".join(validation_result["errors"]))
@@ -361,6 +366,8 @@ class ImportExportControl(RoutableScreenMixin, ft.Container):
                 else:
                     self.__make_layout_before_chosen_file()
         finally:
+            if pending_temp_path is not None:
+                self.__cleanup_temp_file(pending_temp_path)
             self.__enable_all_import_controls()
 
     def __layout_after_adding_set(self):

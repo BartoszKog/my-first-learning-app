@@ -205,11 +205,13 @@ class AppSession:
         pause = getattr(player, "pause", None)
         if not callable(pause):
             return
+        from flet import FletException
+
         try:
             result = pause()
             if inspect.isawaitable(result):
                 await result
-        except (RuntimeError, OSError, asyncio.CancelledError):
+        except (RuntimeError, OSError, asyncio.CancelledError, FletException):
             pass
 
     @classmethod

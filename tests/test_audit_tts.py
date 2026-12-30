@@ -203,3 +203,15 @@ async def test_playback_and_cache_write_failures_raise_tts_error(tmp_path, monke
     monkeypatch.setattr(cache, "put", broken_put)
     with pytest.raises(TtsError):
         await service.resolve_path("newphrase", "en")
+
+
+@pytest.mark.asyncio
+async def test_pause_player_swallows_flet_exception():
+    """Background pause tasks triggered by cancel_speech must swallow FletException cleanly."""
+    from flet import FletException
+
+    class _BrokenPausePlayer:
+        async def pause(self):
+            raise FletException("detached audio service")
+
+    await AppSession._pause_player(_BrokenPausePlayer())

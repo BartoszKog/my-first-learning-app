@@ -72,6 +72,17 @@ def test_get_csv_path_rejects_sibling_prefix_and_parent_traversal(tmp_path, monk
     valid_in_dir = str(csv_dir / "AlreadyHere_words.csv")
     assert Path(FilePathManager.get_csv_path(valid_in_dir)).resolve() == Path(valid_in_dir).resolve()
 
+    for bad_name in ("..", ".", "", str(csv_dir / "..")):
+        with pytest.raises(ValueError, match="Invalid CSV file name"):
+            FilePathManager.get_csv_path(bad_name)
+
+    outside_dir = tmp_path / "outside_dir"
+    outside_dir.mkdir()
+    symlink_dir = csv_dir / "linked_out"
+    symlink_dir.symlink_to(outside_dir, target_is_directory=True)
+    escaped = str(symlink_dir / "Secret_words.csv")
+    assert Path(FilePathManager.get_csv_path(escaped)).resolve() == (csv_dir / "Secret_words.csv").resolve()
+
 
 def test_save_set_rejects_empty_zero_card_frame(tmp_path, monkeypatch):
     """Saving a 0-card DataFrame must raise ValueError and must not persist an empty set."""

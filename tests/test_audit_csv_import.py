@@ -123,3 +123,60 @@ def test_validate_and_repair_treats_whitespace_only_cells_as_empty(tmp_path, mon
     loaded = load_set(saved_names[0])
     assert len(loaded) == 1
     assert loaded.loc[0, "word"] == "apple"
+
+
+def test_validate_file_does_not_treat_boolean_first_column_as_index(tmp_path):
+    """A leading boolean column with unique True/False values must not be swallowed as index."""
+    csv_path = tmp_path / "bool_first_definitions.csv"
+    csv_path.write_text(
+        "flag,definition,word\n"
+        "True,a fruit,apple\n"
+        "False,a color,blue\n",
+        encoding="utf-8",
+    )
+
+    result = CSVProcessor.validate_file(str(csv_path))
+    assert result["is_valid"] is True, f"Unexpected errors: {result['errors']}"
+    assert Warnings.FIRST_COLUMN_NOT_INDEX.value in result["warnings"]
+    assert Warnings.UNNECESSARY_COLUMNS.value in result["warnings"]
+
+
+def test_csv_save_does_not_leave_orphan_empty_set_when_all_rows_dropped(tmp_path, monkeypatch):
+    """If save_set rejects a 0-card frame during CSV import, no empty set may be left in DB."""
+    import pytest
+
+    _setup_temp_storage(tmp_path, monkeypatch)
+
+    empty_csv = tmp_path / "all_blank_definitions.csv"
+    empty_csv.write_text(
+        ",definition,word\n"
+        "0,   ,apple\n",
+        encoding="utf-8",
+    )
+
+    with pytest.raises(ValueError, match="no cards"):
+        CSVProcessor.save_set_with_specific_actions(
+            str(empty_csv),
+            empty_csv.name,
+            "All Blank",
+            "",
+            "definitions",
+            False,
+            [Warnings.INSUFFICIENT_NON_EMPTY_VALUES.value],
+            keep_statistics=False,
+        )
+
+    assert get_file_names() == []
+
+    header_only = tmp_path / "header_only_definitions.csv"
+    header_only.write_text(",definition,word\n", encoding="utf-8")
+    with pytest.raises(ValueError, match="no cards"):
+        CSVProcessor.save_set_with_no_specific_actions(
+            str(header_only),
+            header_only.name,
+            "Header Only",
+            "",
+            False,
+        )
+
+    assert get_file_names() == []

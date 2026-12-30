@@ -199,6 +199,17 @@ def test_tiles_container_refresh_during_search_avoids_stale_tile_crash(tmp_path,
         horizontal_alignment=ft.CrossAxisAlignment.CENTER,
         vertical_alignment=ft.MainAxisAlignment.CENTER,
     )
+    prev_page = AppSession._page
+    prev_chrome = (
+        AppChrome._appbar,
+        AppChrome._bottom_appbar,
+        AppChrome._floating_action_button,
+        AppChrome._floating_action_button_location,
+        AppChrome._horizontal_alignment,
+        AppChrome._vertical_alignment,
+        AppChrome._appbar_menu_button,
+        AppChrome._search_button,
+    )
     AppSession.set_page(page)
     AppChrome.register(
         appbar=page.appbar,
@@ -210,25 +221,143 @@ def test_tiles_container_refresh_during_search_avoids_stale_tile_crash(tmp_path,
         appbar_menu_button=ft.IconButton(icon=ft.Icons.MENU),
         search_button=ft.IconButton(icon=ft.Icons.SEARCH),
     )
+    try:
+        container = TilesContainer(page)
+        container.update = lambda: None
+        monkeypatch.setattr(type(container), "page", property(lambda self: page))
+        ensure_inplace_search(page, container)
+        assert is_inplace_search_active(page) is True
 
-    container = TilesContainer(page)
-    container.update = lambda: None
-    monkeypatch.setattr(type(container), "page", property(lambda self: page))
-    ensure_inplace_search(page, container)
-    assert is_inplace_search_active(page) is True
+        container.indicate_patterns_and_scroll_to_first("Demo")
+        assert len(container.tiles_with_patterns) == 2
 
-    container.indicate_patterns_and_scroll_to_first("Demo")
-    assert len(container.tiles_with_patterns) == 2
+        # Delete the second matching set and refresh while search stays open.
+        delate_set("beta_definitions.csv")
+        container.refresh_content()
 
-    # Delete the second matching set and refresh while search stays open.
-    delate_set("beta_definitions.csv")
-    container.refresh_content()
+        # Clicking Next must not crash with IndexError on the deleted tile.
+        container.scroll_to_next()
+        assert len(container.tiles_with_patterns) == 1
 
-    # Clicking Next must not crash with IndexError on the deleted tile.
-    container.scroll_to_next()
-    assert len(container.tiles_with_patterns) == 1
+        # Deleting the final set while searching must close in-place search so Home isn't stuck.
+        delate_set("alpha_definitions.csv")
+        container.refresh_content()
+        assert is_inplace_search_active(page) is False
+    finally:
+        AppSession._page = prev_page
+        (
+            AppChrome._appbar,
+            AppChrome._bottom_appbar,
+            AppChrome._floating_action_button,
+            AppChrome._floating_action_button_location,
+            AppChrome._horizontal_alignment,
+            AppChrome._vertical_alignment,
+            AppChrome._appbar_menu_button,
+            AppChrome._search_button,
+        ) = prev_chrome
 
-    # Deleting the final set while searching must close in-place search so Home isn't stuck.
-    delate_set("alpha_definitions.csv")
-    container.refresh_content()
-    assert is_inplace_search_active(page) is False
+
+def test_hidden_review_settings_and_learn_screens_do_not_intercept_shortcuts(
+    tmp_path, monkeypatch
+):
+    """Remaining screens registering owner=self must stay inert when covered by another view."""
+    from learning_app.ui.components.word_definition_field import WordDefinitionField
+    from learning_app.ui.route_paths import (
+        REVIEW_SETS_ROUTE,
+        REVIEW_STATS_ROUTE,
+        SET_LEARN_SESSION_ROUTE,
+    )
+    from learning_app.ui.screens.review_sets_control import ReviewSetsControl
+    from learning_app.ui.screens.review_stats_control import ReviewStatsControl
+    from learning_app.ui.screens.set_settings_menu import SetSettingsMenu
+
+    _setup_temp_storage(tmp_path, monkeypatch)
+    reset_ctrl_enter_actions_for_tests()
+    prev_page = AppSession._page
+    page = SimpleNamespace(
+        on_keyboard_event=None,
+        views=[],
+        route=SET_SETTINGS_ROUTE,
+        width=800,
+        height=600,
+        padding=None,
+        window=SimpleNamespace(width=800, height=600),
+        platform=ft.PagePlatform.LINUX,
+        update=lambda: None,
+        run_task=lambda *a, **k: None,
+    )
+    AppSession.set_page(page)
+    install_keyboard_shortcuts(page)
+    try:
+        save_set(pd.DataFrame([_def_row("apple", "a fruit")]), "alpha_definitions.csv")
+        add_new_file("alpha_definitions.csv", "Alpha")
+
+        called: list[str] = []
+
+        review_sets = ReviewSetsControl(page=page, width=340)
+        review_sets.apply_layout = lambda metrics=None: None
+        review_sets.on_back_click = lambda e=None: called.append("review_sets_back")
+        review_sets.did_mount()
+
+        review_stats = ReviewStatsControl(page=page, width=340)
+        review_stats.apply_layout = lambda metrics=None: None
+        review_stats.on_back_click = lambda e=None: called.append("review_stats_back")
+        review_stats.did_mount()
+
+        set_settings = SetSettingsMenu("alpha_definitions.csv", width=340)
+        set_settings.apply_layout = lambda metrics=None: None
+        monkeypatch.setattr(type(set_settings), "page", property(lambda self: page))
+        set_settings.on_back_click = lambda e=None: called.append("set_settings_back")
+        set_settings.did_mount()
+
+        learn_field = WordDefinitionField("alpha_definitions.csv", page=page, session=True)
+        learn_field.apply_layout = lambda metrics=None: None
+        learn_field.update = lambda: None
+        learn_field._session_active = True
+        learn_field._speak_unlocked = True
+        learn_field.speakButton.disabled = False
+        learn_field._on_ctrl_enter = lambda e=None: called.append("learn_ctrl_enter")
+        learn_field._on_ctrl_shift_enter = lambda e=None: called.append("learn_ctrl_shift_enter")
+        learn_field._on_ctrl_s = lambda e=None: called.append("learn_ctrl_s")
+        learn_field._register_ctrl_enter()
+
+        # Cover all four hidden screens with a separate active top view.
+        page.views = [
+            ft.View(route=REVIEW_SETS_ROUTE, controls=[review_sets]),
+            ft.View(route=REVIEW_STATS_ROUTE, controls=[review_stats]),
+            ft.View(
+                route=build_route(SET_SETTINGS_ROUTE, file="alpha_definitions.csv"),
+                controls=[set_settings],
+            ),
+            ft.View(
+                route=build_route(SET_LEARN_SESSION_ROUTE, file="alpha_definitions.csv"),
+                controls=[learn_field],
+            ),
+            ft.View(route=HOME_ROUTE, controls=[ft.Container()]),
+        ]
+
+        # Stub go_back so Ctrl+B fallback doesn't schedule real navigation.
+        monkeypatch.setattr("learning_app.ui.navigation.go_back", lambda _p: called.append("fallback_back"))
+
+        page.on_keyboard_event(
+            SimpleNamespace(key="B", ctrl=True, meta=False, shift=False, alt=False, page=page)
+        )
+        page.on_keyboard_event(
+            SimpleNamespace(key="Enter", ctrl=True, meta=False, shift=False, alt=False, page=page)
+        )
+        page.on_keyboard_event(
+            SimpleNamespace(key="Enter", ctrl=True, meta=False, shift=True, alt=False, page=page)
+        )
+        page.on_keyboard_event(
+            SimpleNamespace(key="S", ctrl=True, meta=False, shift=False, alt=False, page=page)
+        )
+
+        assert called == ["fallback_back"], f"Hidden screen intercepted shortcut: {called}"
+
+        review_sets.will_unmount()
+        review_stats.will_unmount()
+        set_settings.will_unmount()
+        learn_field.will_unmount()
+    finally:
+        AppSession._page = prev_page
+        reset_ctrl_enter_actions_for_tests()

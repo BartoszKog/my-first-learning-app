@@ -2,6 +2,7 @@ import flet as ft
 import pandas as pd
 
 from learning_app.data.app_data import (
+    add_new_file,
     create_empty_set,
     get_kind_of_file_and_validate,
     load_set,
@@ -328,17 +329,15 @@ class EditSetMenu(RoutableScreenMixin, ft.Column):
         existing_data = existing_data.reset_index(drop=True)
 
         first_create_save = self.title is not None
+        save_set(existing_data, self.file_name, prune_tts=True)
         if first_create_save:
-            from learning_app.data.app_data import AppData
-            AppData.create_data_file_words(
+            add_new_file(
                 self.file_name,
                 title=self.title,
                 subtitle=self.subtitle if self.subtitle is not None else "",
             )
             self.title = None
             self.subtitle = None
-
-        save_set(existing_data, self.file_name, prune_tts=True)
 
         e.page.show_dialog(ft.SnackBar(
             content=ft.Text("Changes saved"),

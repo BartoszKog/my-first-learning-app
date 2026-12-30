@@ -4,9 +4,15 @@ import os
 from pathlib import Path
 
 import pandas as pd
+import pytest
 
 from learning_app.data import repository
-from learning_app.data.app_data import create_empty_set, load_set, save_set
+from learning_app.data.app_data import (
+    create_empty_set,
+    load_set,
+    save_set,
+    set_file_exists,
+)
 from learning_app.data.constants import CARD_ID_COLUMN, StatsColumns, WordDefinitions
 from learning_app.data.file_path_manager import FilePathManager
 
@@ -65,5 +71,24 @@ def test_get_csv_path_rejects_sibling_prefix_and_parent_traversal(tmp_path, monk
 
     valid_in_dir = str(csv_dir / "AlreadyHere_words.csv")
     assert Path(FilePathManager.get_csv_path(valid_in_dir)).resolve() == Path(valid_in_dir).resolve()
+
+
+def test_save_set_rejects_empty_zero_card_frame(tmp_path, monkeypatch):
+    """Saving a 0-card DataFrame must raise ValueError and must not persist an empty set."""
+    _setup_temp_storage(tmp_path, monkeypatch)
+
+    empty = create_empty_set("definitions")
+    with pytest.raises(ValueError, match="no cards"):
+        save_set(empty, "EmptyNew_definitions.csv")
+    assert not set_file_exists("EmptyNew_definitions.csv")
+
+    # Existing set with 1 card must also refuse being overwritten with 0 cards
+    non_empty = create_empty_set("definitions")
+    non_empty.loc[0] = ["a fruit", "apple", "", 0, False, False, False, 0]
+    save_set(non_empty, "KeepMe_definitions.csv")
+
+    with pytest.raises(ValueError, match="no cards"):
+        save_set(empty, "KeepMe_definitions.csv")
+    assert len(load_set("KeepMe_definitions.csv")) == 1
 
 

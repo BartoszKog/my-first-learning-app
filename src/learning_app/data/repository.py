@@ -141,7 +141,12 @@ def save_set_frame(data: pd.DataFrame, file_name: str) -> None:
     new id. A missing ``checks`` value on an existing card keeps the stored
     count. A new card without ``checks`` starts at 0. Metadata and overrides
     already stored on the set are left as they are.
+
+    Raises:
+        ValueError: ``data`` contains no cards.
     """
+    if data.empty:
+        raise ValueError("Cannot save a learning set with no cards.")
     ensure_db()
     basename = _basename(file_name)
     kind = _kind_from_name(basename)

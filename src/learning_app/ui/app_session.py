@@ -261,6 +261,10 @@ class AppSession:
         if generation != cls._speak_generation:
             return
 
+        from flet import FletException
+
+        from learning_app.tts.provider import TtsError
+
         for path in paths:
             if generation != cls._speak_generation:
                 return
@@ -271,7 +275,12 @@ class AppSession:
                 player = cls._tts_player
             else:
                 cls._src_loaded = asyncio.Event()
-                player = cls._mount_player(src)
+                try:
+                    player = cls._mount_player(src)
+                except (RuntimeError, OSError, FletException) as error:
+                    if generation != cls._speak_generation:
+                        return
+                    raise TtsError("Could not initialize pronunciation player.") from error
                 if isinstance(player, fta.Audio):
                     try:
                         await asyncio.wait_for(cls._src_loaded.wait(), timeout=2)
@@ -281,7 +290,12 @@ class AppSession:
                 return
             if done.is_set():
                 continue
-            await player.play()
+            try:
+                await player.play()
+            except (RuntimeError, OSError, FletException) as error:
+                if generation != cls._speak_generation:
+                    return
+                raise TtsError("Could not play pronunciation audio.") from error
             if generation != cls._speak_generation:
                 return
             try:

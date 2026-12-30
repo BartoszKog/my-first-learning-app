@@ -295,6 +295,7 @@ class ImportExportControl(RoutableScreenMixin, ft.Container):
         return temp_path
 
     async def __pick_csv_file(self):
+        was_mounted = control_is_on_page(self)
         try:
             files = await self.csv_file_selector.pick_files(
                 allow_multiple=False,
@@ -304,7 +305,7 @@ class ImportExportControl(RoutableScreenMixin, ft.Container):
                 with_data=True,
             )
 
-            if not control_is_on_page(self):
+            if was_mounted and not control_is_on_page(self):
                 return
 
             if not files:

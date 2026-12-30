@@ -53,7 +53,9 @@ def _dialog_parts(dialog) -> tuple[str, str]:
 
 
 def _add_user_set() -> None:
-    save_set(create_empty_set("words"), "Animals_words.csv")
+    df = create_empty_set("words")
+    df.loc[0] = ["run", "runner", "", "", "", 0, False, False, False, 0]
+    save_set(df, "Animals_words.csv")
     add_new_file("Animals_words.csv", "Animals", "Pets")
 
 

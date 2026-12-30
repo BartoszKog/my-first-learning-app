@@ -127,7 +127,9 @@ def test_get_set_learn_progress_all_known_is_complete(isolated_csv_dir: Path):
 
 
 def test_get_set_learn_progress_empty_set(isolated_csv_dir: Path):
-    save_set(create_empty_set("words"), "empty_words.csv")
+    from learning_app.data import repository
+
+    repository.add_set("empty_words.csv", "Empty", "")
 
     assert get_set_learn_progress("empty_words.csv") == (0, 0)
 

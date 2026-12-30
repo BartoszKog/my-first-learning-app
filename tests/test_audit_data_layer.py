@@ -1,0 +1,50 @@
+"""Regression tests for data-layer storage and path-boundary bugs."""
+
+from pathlib import Path
+
+import pandas as pd
+
+from learning_app.data import repository
+from learning_app.data.app_data import create_empty_set, load_set, save_set
+from learning_app.data.constants import CARD_ID_COLUMN, StatsColumns, WordDefinitions
+from learning_app.data.file_path_manager import FilePathManager
+
+
+def _setup_temp_storage(tmp_path: Path, monkeypatch) -> Path:
+    data_dir = tmp_path / "app_data"
+    data_dir.mkdir()
+    monkeypatch.setattr(FilePathManager, "_data_dir", str(data_dir))
+    monkeypatch.setattr(FilePathManager, "_temp_dir", str(tmp_path / "temp"))
+    monkeypatch.setattr(FilePathManager, "_initialized", False)
+    repository.reset_storage()
+    FilePathManager.initialize()
+    return data_dir
+
+
+def test_save_set_frame_with_duplicate_card_ids_preserves_all_rows(tmp_path, monkeypatch):
+    """Duplicate card_id entries in a saved frame must not silently drop cards."""
+    _setup_temp_storage(tmp_path, monkeypatch)
+
+    df = create_empty_set("definitions")
+    df.loc[0] = ["first def", "first", "", 0, False, False, False, 0]
+    save_set(df, "DupIds_definitions.csv")
+
+    loaded = load_set("DupIds_definitions.csv")
+    existing_id = loaded.loc[0, CARD_ID_COLUMN]
+
+    dup_row = loaded.iloc[0].copy()
+    dup_row[WordDefinitions.WORD.value] = "second"
+    dup_row[WordDefinitions.DEFINITION.value] = "second def"
+    dup_row[CARD_ID_COLUMN] = existing_id
+    combined = pd.concat([loaded, pd.DataFrame([dup_row])], ignore_index=True)
+
+    save_set(combined, "DupIds_definitions.csv")
+    after = load_set("DupIds_definitions.csv")
+
+    assert len(after) == 2
+    assert list(after[WordDefinitions.WORD.value]) == ["first", "second"]
+    assert after.loc[0, CARD_ID_COLUMN] == existing_id
+    assert after.loc[1, CARD_ID_COLUMN] != existing_id
+    assert list(after.index) == [0, 1]
+    assert int(after.loc[0, StatsColumns.CORRECT_ANSWERS.value]) == 0
+

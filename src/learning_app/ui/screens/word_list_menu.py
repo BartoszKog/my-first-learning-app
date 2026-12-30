@@ -606,7 +606,7 @@ class WordListMenu(ft.Column):
         self.__update_lv()
         self.__update_bp()
         if not self._ctrl_enter_registered:
-            push_ctrl_enter_action(self.page, self._on_ctrl_enter)
+            push_ctrl_enter_action(self.page, self._on_ctrl_enter, owner=self)
             self._ctrl_enter_registered = True
 
     def will_unmount(self):

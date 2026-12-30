@@ -225,7 +225,7 @@ class WordDefinitionField(BaseWordField):
         super()._register_ctrl_enter()
         if not self._shortcuts_enabled() or self._ctrl_s_registered:
             return
-        push_ctrl_s_action(self._get_page(), self._on_ctrl_s)
+        push_ctrl_s_action(self._get_page(), self._on_ctrl_s, owner=self)
         self._ctrl_s_registered = True
 
     def _unregister_ctrl_enter(self):

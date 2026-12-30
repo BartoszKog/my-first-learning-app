@@ -175,7 +175,7 @@ class ReviewSetsControl(RoutableScreenMixin, ft.Column):
     def did_mount(self):
         super().did_mount()
         if not self._ctrl_b_registered:
-            push_ctrl_b_action(self._get_page(), self._on_ctrl_b)
+            push_ctrl_b_action(self._get_page(), self._on_ctrl_b, owner=self)
             self._ctrl_b_registered = True
 
     def will_unmount(self):

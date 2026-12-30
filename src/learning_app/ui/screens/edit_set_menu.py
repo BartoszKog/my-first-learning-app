@@ -137,10 +137,10 @@ class EditSetMenu(RoutableScreenMixin, ft.Column):
     def did_mount(self):
         super().did_mount()
         if not self._ctrl_b_registered:
-            push_ctrl_b_action(self.page, self._on_ctrl_b)
+            push_ctrl_b_action(self.page, self._on_ctrl_b, owner=self)
             self._ctrl_b_registered = True
         if not self._ctrl_s_registered:
-            push_ctrl_s_action(self.page, self._on_ctrl_s)
+            push_ctrl_s_action(self.page, self._on_ctrl_s, owner=self)
             self._ctrl_s_registered = True
 
     def will_unmount(self):

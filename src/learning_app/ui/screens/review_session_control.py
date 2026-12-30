@@ -948,13 +948,17 @@ class ReviewSessionControl(RoutableScreenMixin, ft.Column):
             is_retry=item.in_session_requeue,
             fuzz_seed=review_fuzz_seed(item.card_id, self._study_day),
         )
-        token, next_state, requeue = record_review_grade(
+        result = record_review_grade(
             item.card_id,
             rating,
             today=self._study_day,
             is_new_enrollment=item.is_new_enrollment,
             is_retry=item.in_session_requeue,
         )
+        if result is None:
+            self._skip_deleted_card(item)
+            return
+        token, next_state, requeue = result
         self.rating_counts[rating] += 1
 
         if requeue:
@@ -987,6 +991,12 @@ class ReviewSessionControl(RoutableScreenMixin, ft.Column):
         )
         self._advance_to_next_card()
 
+    def _skip_deleted_card(self, item: ReviewQueueItem) -> None:
+        self.queue = [queued for queued in self.queue if queued.card_id != item.card_id]
+        if item.card_id not in self.completed_card_ids:
+            self.initial_count = max(0, self.initial_count - 1)
+        self._advance_to_next_card()
+
     def on_exclude_click(self, e=None) -> None:
         if time.monotonic() < self._exclude_locked_until:
             return
@@ -1001,6 +1011,7 @@ class ReviewSessionControl(RoutableScreenMixin, ft.Column):
 
         exclude_token = exclude_card_from_review(item.card_id, today=self._study_day)
         if exclude_token is None:
+            self._skip_deleted_card(item)
             return
 
         self.queue = [queued for queued in self.queue if queued.card_id != item.card_id]

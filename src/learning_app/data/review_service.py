@@ -939,11 +939,12 @@ def record_review_grade(
     is_new_enrollment: bool = False,
     is_retry: bool | None = None,
     apply_fuzz: bool = True,
-) -> tuple[ReviewUndoToken, SrsState, bool]:
+) -> tuple[ReviewUndoToken, SrsState, bool] | None:
     """Persist one flashcard rating immediately and return an Undo token.
 
     Returns:
-        Tuple ``(undo_token, next_state, requeue_in_session)``.
+        Tuple ``(undo_token, next_state, requeue_in_session)``, or ``None`` if
+        the card no longer exists.
     """
     ensure_db()
     study_day = today if today is not None else local_review_day()
@@ -951,7 +952,10 @@ def record_review_grade(
     now_utc = _utc_now()
 
     with _session() as session:
-        existing = session.get(CardReview, str(card_id))
+        card = session.get(Card, str(card_id))
+        if card is None:
+            return None
+        existing = session.get(CardReview, card.id)
         if existing is not None:
             existed_before = True
             current_state = _state_from_review(existing)

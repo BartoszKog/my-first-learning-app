@@ -92,3 +92,84 @@ def test_save_set_rejects_empty_zero_card_frame(tmp_path, monkeypatch):
     assert len(load_set("KeepMe_definitions.csv")) == 1
 
 
+def test_record_review_grade_returns_none_for_deleted_card(tmp_path, monkeypatch):
+    """Grading a card_id that no longer exists must return None instead of raising IntegrityError."""
+    from learning_app.data.review_service import record_review_grade
+    from learning_app.data.srs import ReviewRating
+
+    _setup_temp_storage(tmp_path, monkeypatch)
+    assert record_review_grade("missing-card-id", ReviewRating.GOOD) is None
+
+
+def test_review_session_skips_deleted_card_on_grade_and_exclude(tmp_path, monkeypatch):
+    """If the active card is deleted externally, grading or excluding skips it and advances cleanly."""
+    from types import SimpleNamespace
+
+    import flet as ft
+
+    from learning_app.data.app_data import add_new_file
+    from learning_app.data.srs import ReviewRating
+    from learning_app.ui.app_chrome import AppChrome
+    from learning_app.ui.app_session import AppSession
+    from learning_app.ui.route_paths import REVIEW_SESSION_ROUTE
+    from learning_app.ui.screens.review_session_control import ReviewSessionControl
+
+    _setup_temp_storage(tmp_path, monkeypatch)
+
+    for fname, title, word in (
+        ("SetA_definitions.csv", "Set A", "alpha"),
+        ("SetB_definitions.csv", "Set B", "beta"),
+    ):
+        df = create_empty_set("definitions")
+        df.loc[0] = [f"definition of {word}", word, "", 2, True, True, False, 2]
+        save_set(df, fname)
+        add_new_file(fname, title, "")
+
+    prev_page = AppSession._page
+    prev_appbar = AppChrome._appbar
+    prev_bottom = AppChrome._bottom_appbar
+    AppChrome._appbar = ft.AppBar()
+    AppChrome._bottom_appbar = ft.BottomAppBar()
+    page = SimpleNamespace(
+        on_keyboard_event=None,
+        update=lambda: None,
+        show_dialog=lambda _d: None,
+        width=800,
+        height=700,
+        window=SimpleNamespace(width=800, height=700),
+        platform=None,
+        route=REVIEW_SESSION_ROUTE,
+        padding=None,
+        views=[],
+    )
+    AppSession.set_page(page)
+    try:
+        session = ReviewSessionControl(page=page, width=360)
+        assert session.initial_count == 2
+        first_item = session._current_item
+        assert first_item is not None
+
+        # Delete the set owning the currently displayed card before the user grades it
+        repository.delete_set(first_item.set_file_name)
+        session.on_show_answer_click()
+        session.grade_current_card(ReviewRating.GOOD)
+
+        assert session.initial_count == 1
+        assert session.rating_counts[ReviewRating.GOOD] == 0
+        assert session._current_item is not None
+        assert session._current_item.card_id != first_item.card_id
+
+        # Delete the second set too and test clicking Exclude skips it and finishes session
+        second_item = session._current_item
+        repository.delete_set(second_item.set_file_name)
+        session.on_exclude_click()
+
+        assert session.initial_count == 0
+        assert session._current_item is None
+        assert session.summary_container.visible is True
+    finally:
+        AppSession.set_page(prev_page)
+        AppChrome._appbar = prev_appbar
+        AppChrome._bottom_appbar = prev_bottom
+
+

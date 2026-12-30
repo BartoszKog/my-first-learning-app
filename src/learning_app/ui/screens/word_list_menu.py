@@ -58,7 +58,7 @@ BORDERS = {
     STATE_TO_LEARN: ft.Border.all(1.5, ft.Colors.BLUE_GREY_700),
     STATE_RETRY: ft.Border.all(1.5, ft.Colors.RED_400),
     STATE_LEARNING: ft.Border.all(1.5, ft.Colors.ORANGE_400),
-    STATE_ONE_STEP: ft.Border.all(1.5, ft.Colors.BLUE_400),
+    STATE_ONE_STEP: ft.Border.all(1.5, ft.Colors.ORANGE_400),
     STATE_KNOWN: ft.Border.all(1.5, ft.Colors.TEAL_400),
 }
 
@@ -68,10 +68,12 @@ def _status_border(status: str) -> ft.Border:
 
     Cards must not share the ``BORDERS`` objects. Those templates stay at the
     dark-mode width, and mutating them only showed up the next time a card
-    was built.
+    was built. ``1 step left`` cards share the orange ``Learning`` border so
+    users cannot peek at which specific cards are one step away from ``Known``.
     """
     width = 1.5 if AppTheme.is_dark_mode() else 3
-    return ft.Border.all(width, state_color(status, for_border=True))
+    visual_status = STATE_LEARNING if status == STATE_ONE_STEP else status
+    return ft.Border.all(width, state_color(visual_status, for_border=True))
 
 
 _HARDEST_LABEL = "Hardest"
@@ -84,7 +86,6 @@ FILTER_CHIP_KEYS: tuple[str, ...] = (
     _HARDEST_LABEL,
     STATE_RETRY,
     STATE_LEARNING,
-    STATE_ONE_STEP,
     STATE_TO_LEARN,
     STATE_KNOWN,
 )
@@ -95,14 +96,13 @@ COLORS_CHECKS = {
     _HARDEST_LABEL: ft.Colors.PURPLE_ACCENT_200,
     STATE_RETRY: ft.Colors.RED_400,
     STATE_LEARNING: ft.Colors.ORANGE_400,
-    STATE_ONE_STEP: ft.Colors.BLUE_400,
     STATE_TO_LEARN: ft.Colors.BLUE_GREY_400,
     STATE_KNOWN: ft.Colors.TEAL_400,
 }
 
 
 def _chip_dot_color(key: str) -> str:
-    if key in {STATE_KNOWN, STATE_ONE_STEP, STATE_LEARNING, STATE_RETRY, STATE_TO_LEARN}:
+    if key in {STATE_KNOWN, STATE_LEARNING, STATE_RETRY, STATE_TO_LEARN}:
         return state_color(key)
     dark = AppTheme.is_dark_mode()
     if key == "All":
@@ -601,8 +601,7 @@ class WordListMenu(ft.Column):
             "Previous session": prev_count,
             _HARDEST_LABEL: hardest_count,
             STATE_RETRY: mastery.retry,
-            STATE_LEARNING: mastery.learning,
-            STATE_ONE_STEP: mastery.one_step_left,
+            STATE_LEARNING: mastery.learning + mastery.one_step_left,
             STATE_TO_LEARN: mastery.to_learn,
             STATE_KNOWN: mastery.known,
         }
@@ -690,8 +689,7 @@ class WordListMenu(ft.Column):
             label == "All"
             or (label == "Previous session" and wc.was_in_previous_session())
             or (label == STATE_RETRY and wc.is_retry())
-            or (label == STATE_LEARNING and wc.is_learning())
-            or (label == STATE_ONE_STEP and wc.is_one_step_left())
+            or (label == STATE_LEARNING and (wc.is_learning() or wc.is_one_step_left()))
             or (label == STATE_TO_LEARN and wc.is_to_learn())
             or (label == STATE_KNOWN and wc.is_known())
         )

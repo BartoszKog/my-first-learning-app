@@ -54,7 +54,7 @@ def test_word_card_uses_the_new_theme_width_on_the_first_build(restore_theme_mod
     assert _widths(light_card.border) == {3}
 
 
-def test_five_state_cards_use_distinct_colors_at_light_and_dark_widths(restore_theme_mode):
+def test_five_state_cards_share_orange_for_learning_and_one_step_left(restore_theme_mode):
     AppTheme.theme_mode = ft.ThemeMode.LIGHT
     one_step = WordContainer(_row(good=True, in_a_row=False, to_learn=False), 250)
     learning = WordContainer(_row(good=True, in_a_row=False, to_learn=True), 250)
@@ -65,14 +65,21 @@ def test_five_state_cards_use_distinct_colors_at_light_and_dark_widths(restore_t
     for card in (one_step, learning, retry, known, to_learn):
         assert _widths(card.border) == {3}
 
-    colors = {c.border.top.color for c in (one_step, learning, retry, known, to_learn)}
-    assert len(colors) == 5
-    assert one_step.border.top.color == ft.Colors.BLUE_600
+    # 1 step left shares the orange Learning border so users cannot peek at 1-step cards.
+    assert one_step.border.top.color == ft.Colors.ORANGE_700
     assert learning.border.top.color == ft.Colors.ORANGE_700
     assert retry.border.top.color == ft.Colors.RED_600
     assert known.border.top.color == ft.Colors.TEAL_600
     assert to_learn.border.top.color == ft.Colors.BLUE_GREY_500
+    assert len({c.border.top.color for c in (one_step, learning, retry, known, to_learn)}) == 4
     assert learning.border is not BORDERS["Learning"]
+    assert one_step.border is not BORDERS["1 step left"]
+
+    AppTheme.theme_mode = ft.ThemeMode.DARK
+    dark_one_step = WordContainer(_row(good=True, in_a_row=False, to_learn=False), 250)
+    dark_learning = WordContainer(_row(good=True, in_a_row=False, to_learn=True), 250)
+    assert dark_one_step.border.top.color == ft.Colors.ORANGE_400
+    assert dark_learning.border.top.color == ft.Colors.ORANGE_400
 
 
 def test_answer_border_width_follows_the_theme_before_mount(restore_theme_mode):

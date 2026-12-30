@@ -108,7 +108,6 @@ def test_hardest_chip_is_positioned_after_previous_session():
         "Hardest (0)",
         "Retry (0)",
         "Learning (0)",
-        "1 step left (0)",
         "To learn (1)",
         "Known (0)",
     ]

@@ -186,11 +186,17 @@ def test_word_list_menu_responsive_action_bar_and_five_state_filters(monkeypatch
         menu.settings_button,
     ]
 
-    # Each of the 5 state filter chips shows exactly 1 matching card
-    for state_key in ("Known", "1 step left", "Learning", "Retry", "To learn"):
+    # No separate "1 step left" chip; Learning combines both Learning and 1 step left cards.
+    assert "1 step left" not in menu.dict_filter_chips
+    expected_counts = {"Known": 1, "Learning": 2, "Retry": 1, "To learn": 1}
+    for state_key, expected_count in expected_counts.items():
         menu.select_filter(state_key)
-        assert len(menu.lv.controls) == 1
-        assert menu.dict_filter_chips[state_key].label.value == f"{state_key} (1)"
+        assert len(menu.lv.controls) == expected_count
+        assert menu.dict_filter_chips[state_key].label.value == f"{state_key} ({expected_count})"
+        if state_key == "Learning":
+            assert {card.border.top.color for card in menu.lv.controls} == {
+                menu.lv.controls[0].border.top.color
+            }
 
     # Stats button navigates to SET_STATS_ROUTE with file query parameter
     pushed: list[tuple[str, dict]] = []

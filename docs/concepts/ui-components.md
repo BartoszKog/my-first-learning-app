@@ -134,10 +134,11 @@ those session shortcuts.
 the learn menu list; it is a screen helper, not under `components/`. It renders
 `SetMasteryBar` (5-state segmented bar with a balanced 1-row or 3+2 legend),
 dot-led filter chips with live counts (`All`, `Previous session`, `Hardest`,
-`Retry`, `Learning`, `1 step left`, `To learn`, `Known`) matching five card
-border colors, and a responsive bottom bar (`Back` collapses to an icon button
-on narrow screens while `Start` stays full alongside `/set/stats` and
-`/set/settings` icon buttons). **Hardest** includes every card with at least
+`Retry`, `Learning`, `To learn`, `Known` — where `Learning` groups both
+`Learning` and `1 step left` cards under a shared orange border so users cannot
+peek at which specific cards are one step away from `Known`), and a responsive
+bottom bar (`Back` collapses to an icon button on narrow screens while `Start`
+stays full alongside `/set/stats` and `/set/settings` icon buttons). **Hardest** includes every card with at least
 one mistake (`checks - correct_answers >= 1`, including `Known` cards), sorted
 by most mistakes first and then lower accuracy (`correct_answers / checks`),
 shows a muted mistake/accuracy footer on cards in that view only, and displays

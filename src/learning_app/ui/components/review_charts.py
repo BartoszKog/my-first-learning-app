@@ -642,6 +642,7 @@ class MaturityDonutChart(ft.Column):
     _RING_SIZE = 116.0
     _STROKE_WIDTH = 16.0
     _MAX_CONTENT_WIDTH = 340.0
+    _STACK_WIDTH_THRESHOLD = 280.0
 
     def __init__(self, maturity: CardMaturityStats | None = None, *, width: float = 312):
         super().__init__()
@@ -769,6 +770,8 @@ class MaturityDonutChart(ft.Column):
                             size=12,
                             color=colors["muted"],
                             weight=ft.FontWeight.W_600,
+                            max_lines=1,
+                            no_wrap=True,
                         ),
                     ],
                     spacing=8,
@@ -777,19 +780,33 @@ class MaturityDonutChart(ft.Column):
             )
 
         content_width = min(self._chart_width, self._MAX_CONTENT_WIDTH)
+        if self._chart_width < self._STACK_WIDTH_THRESHOLD:
+            chart_layout: ft.Control = ft.Column(
+                [
+                    donut,
+                    ft.Column(legend_rows, spacing=6, tight=True, width=content_width),
+                ],
+                spacing=12,
+                tight=True,
+                horizontal_alignment=ft.CrossAxisAlignment.CENTER,
+                width=content_width,
+            )
+        else:
+            chart_layout = ft.Row(
+                [
+                    donut,
+                    ft.Column(legend_rows, spacing=8, expand=True),
+                ],
+                spacing=16,
+                vertical_alignment=ft.CrossAxisAlignment.CENTER,
+                width=content_width,
+            )
+
         content_controls: list[ft.Control] = [
             ft.Container(
                 width=self._chart_width,
                 alignment=ft.Alignment.CENTER,
-                content=ft.Row(
-                    [
-                        donut,
-                        ft.Column(legend_rows, spacing=8, expand=True),
-                    ],
-                    spacing=16,
-                    vertical_alignment=ft.CrossAxisAlignment.CENTER,
-                    width=content_width,
-                ),
+                content=chart_layout,
             )
         ]
         if total <= 0:

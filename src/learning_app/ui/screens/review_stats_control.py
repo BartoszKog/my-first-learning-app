@@ -20,6 +20,8 @@ from learning_app.ui.routable_screen import RoutableScreenMixin
 
 _MUTED_COLOR = ft.Colors.BLUE_GREY_400
 _CARD_PADDING = 14
+_COMPACT_METRIC_INNER_THRESHOLD = 290
+_COMPACT_METRIC_TILE_HEIGHT = 76
 
 
 def _section_card(title: str | ft.Text, content: ft.Control, width: float) -> ft.Container:
@@ -46,7 +48,12 @@ def _section_card(title: str | ft.Text, content: ft.Control, width: float) -> ft
     )
 
 
-def _metric_tile(value_text: ft.Text, label: str) -> ft.Container:
+def _metric_tile(
+    value_text: ft.Text,
+    label: str,
+    *,
+    height: float | None = None,
+) -> ft.Container:
     return ft.Container(
         content=ft.Column(
             [
@@ -55,11 +62,14 @@ def _metric_tile(value_text: ft.Text, label: str) -> ft.Container:
             ],
             spacing=2,
             tight=True,
+            alignment=ft.MainAxisAlignment.CENTER,
             horizontal_alignment=ft.CrossAxisAlignment.CENTER,
         ),
+        alignment=ft.Alignment.CENTER,
         padding=ft.Padding.symmetric(horizontal=6, vertical=8),
         border=ft.Border.all(1, ft.Colors.BLUE_GREY_700),
         border_radius=6,
+        height=height,
         expand=True,
     )
 
@@ -121,11 +131,14 @@ class ReviewStatsControl(RoutableScreenMixin, ft.Column):
             max_lines=1,
             no_wrap=True,
         )
+        tile_height = (
+            _COMPACT_METRIC_TILE_HEIGHT if inner < _COMPACT_METRIC_INNER_THRESHOLD else None
+        )
         self.consistency_tiles_row = ft.Row(
             [
-                _metric_tile(self.current_streak_value, "Current streak"),
-                _metric_tile(self.longest_streak_value, "Longest streak"),
-                _metric_tile(self.active_days_value, "Active (30d)"),
+                _metric_tile(self.current_streak_value, "Current streak", height=tile_height),
+                _metric_tile(self.longest_streak_value, "Longest streak", height=tile_height),
+                _metric_tile(self.active_days_value, "Active (30d)", height=tile_height),
             ],
             spacing=8,
             width=inner,
@@ -226,10 +239,14 @@ class ReviewStatsControl(RoutableScreenMixin, ft.Column):
             card.width = width
             card.content.width = inner
 
-        metric_size = 16 if inner < 290 else 18
+        compact_metrics = inner < _COMPACT_METRIC_INNER_THRESHOLD
+        metric_size = 16 if compact_metrics else 18
+        tile_height = _COMPACT_METRIC_TILE_HEIGHT if compact_metrics else None
         self.current_streak_value.size = metric_size
         self.longest_streak_value.size = metric_size
         self.active_days_value.size = metric_size
+        for tile in self.consistency_tiles_row.controls:
+            tile.height = tile_height
         self.consistency_tiles_row.width = inner
         self.consistency_card.content.controls[1].width = inner
         self.heatmap_chart.set_width(inner)

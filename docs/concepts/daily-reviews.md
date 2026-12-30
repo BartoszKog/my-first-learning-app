@@ -118,6 +118,9 @@ parts of speech):
   **Ctrl+Z** or restored later on `/review/cards`.
 - **Pronunciation & back:** **Ctrl+S** speaks the revealed definition word;
   **Ctrl+B** navigates back.
+- **Deleted cards:** If a card (or its set) is deleted while a review session
+  is open, `record_review_grade()` and `exclude_card_from_review()` return
+  `None` and `ReviewSessionControl` skips that card cleanly instead of failing.
 
 ## Progress statistics and charts {#progress-statistics}
 

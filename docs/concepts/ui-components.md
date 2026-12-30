@@ -31,7 +31,9 @@ files under `ui/components/`.
 | `ContentTile` | `ui/components/content_tile.py` | One catalog entry and its actions |
 
 `TilesContainer` loads the catalog through `get_file_names_and_titles`, builds
-`ContentTile` children, and supports search filtering / focus used by Search.
+`ContentTile` children, and supports search filtering / focus used by Search
+(refreshing while search is active re-syncs matching tiles and closes in-place
+search automatically when no sets remain).
 In Home mode it pins a `DailyReviewTile` above the set cards (hidden during
 in-place search and in export mode) showing the ready count, compact due/new
 pills on narrow phones or breakdown text on wider screens, and opening
@@ -111,8 +113,11 @@ disabled until Check reveals the word, then `AppSession.speak` plays the
 `NULL` `tts_language` uses `TtsPreferences`. Optional auto-speak after
 Check uses the set's effective flag and does not show error snackbars.
 Repeating the same cached file skips the load wait so the speaker can replay
-immediately. During a definitions session, **Ctrl+S** triggers the same
-pronunciation as the speaker button (only while the word is revealed).
+immediately. Advancing to the next card (`set_next_word`) or unmounting
+cancels in-flight speech (`AppSession.cancel_speech`) and ignores stale TTS
+completions via a generation counter. During a definitions session, **Ctrl+S**
+triggers the same pronunciation as the speaker button (only while the word is
+revealed).
 
 When the card is one correct answer from Known (`1/0/0`, or `1/1/1` on the
 3-streak path), the session shows a blue line above the progress bar before
@@ -143,13 +148,15 @@ device. When **Count as correct** is shown for a close typo,
 **Ctrl+Shift+Enter** accepts the card as correct and advances.
 After either shortcut (and when a session starts), focus moves to the first
 empty editable answer field so typing can continue without a mouse click. Learn
-screens push those actions through `ui/keyboard_shortcuts.py` while mounted.
-App-wide **Ctrl+B** calls a screen-registered back handler when one is mounted
-(edit-set: same as **Back**, including unsaved-changes confirm), otherwise
-`go_back`; see [Navigation](../guides/navigation.md). The word-list and
-edit-set **Back** button tooltips show that shortcut. **Ctrl+S** is registered
-while mounted for edit-set **Save**, and for pronunciation in definitions
-sessions while the word is revealed.
+and Deep screens push those actions through `ui/keyboard_shortcuts.py` with
+`owner=self` while mounted so covered views underneath the active view cannot
+intercept shortcuts. App-wide **Ctrl+B** calls a screen-registered back handler
+when its owner is in the active view (edit-set: same as **Back**, including
+unsaved-changes confirm), otherwise `go_back`; see
+[Navigation](../guides/navigation.md). The word-list and edit-set **Back**
+button tooltips show that shortcut. **Ctrl+S** is registered while mounted for
+edit-set **Save**, and for pronunciation in definitions sessions while the word
+is revealed.
 
 Responsive widths for learn fields come from
 [Layout](../guides/layout.md) (`form_width` and field-width helpers).
@@ -163,11 +170,14 @@ Responsive widths for learn fields come from
 | `EditCardDefinitions` | same | Definitions-set row editor |
 
 `EditSetMenu` builds a list of edit cards for the open set. Cards wrap the
-content columns for the set kind and track whether the user has edited them
-before save. While mounted it registers **Ctrl+B** for **Back** and **Ctrl+S**
-for **Save** (same paths as those buttons, including the unsaved-changes
-dialog on back); the buttons show shortcut tooltips. Prefer extending
-`EditCardBase` over copying field layout into a new screen.
+content columns for the set kind, track whether the user has edited them
+before save, and scale their field widths responsively via `set_field_width()`
+(`EDIT_CARD_FIELD_MIN_WIDTH` on narrow phones and `EDIT_CARD_FIELD_WIDTH_RATIO`
+of `form_width` on wide screens), while the action button row wraps within
+`form_width` on narrow screens. While mounted it registers **Ctrl+B** for
+**Back** and **Ctrl+S** for **Save** (same paths as those buttons, including
+the unsaved-changes dialog on back); the buttons show shortcut tooltips. Prefer
+extending `EditCardBase` over copying field layout into a new screen.
 
 `EditCardDefinitions` adds an example field. The help text asks for 1 to 4
 `{}` with a word or phrase inside. The preview highlights each gap. A blank

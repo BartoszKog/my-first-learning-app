@@ -106,13 +106,16 @@ vertical space.
 `ui/layout_tokens.py` holds the numeric inputs that `LayoutMetrics`
 turns into a snapshot: chrome default heights, max content width, body/form/
 settings width ratios, compact/wide breakpoints, Deep vertical inset, fallback
-viewport size, and learn-field width ratios (including Windows tweaks).
+viewport size, learn-field width ratios (including Windows tweaks), review-card
+min-height ratio (`REVIEW_CARD_MIN_HEIGHT_RATIO`), and edit-card field sizing
+(`EDIT_CARD_FIELD_MIN_WIDTH`, `EDIT_CARD_FIELD_WIDTH_RATIO`).
 
 Screens and the router should not hard-code those ratios. Change a token when
 the *shared* sizing policy changes; then rely on `LayoutMetrics` /
 `apply_layout` to propagate. Prefer reading `metrics.body_width` (or another
 field) in a screen rather than importing tokens directly, unless you are
-extending the metrics calculator itself.
+extending the metrics calculator itself or applying a dedicated component token
+such as `EDIT_CARD_FIELD_*`.
 
 ## Common mistakes
 

@@ -301,10 +301,14 @@ sit between the answers (`I {keep} him {in line}.`).
 `create_empty_set(kind)` builds an empty DataFrame with the content columns,
 the four statistics columns, and `checks`. `load_set` / `save_set` read and
 write the database. After load, content columns are strings; empty content is
-missing; statistics stay numeric or bool. `save_set` keeps existing card ids,
-gives new rows new ids, keeps a stored `checks` count when the frame omits
-the column, and starts a new card at 0. Positions are rewritten after a
-temporary negative flush so the unique `(set_id, position)` constraint holds.
+missing; statistics stay numeric or bool. `save_set` rejects empty 0-card
+DataFrames with `ValueError`, keeps existing card ids (allocating a fresh id if
+a duplicate `card_id` appears in the same frame), gives new rows new ids, keeps
+a stored `checks` count when the frame omits the column, and starts a new card
+at 0. Positions are rewritten after a temporary negative flush so the unique
+`(set_id, position)` constraint holds. `FilePathManager.get_csv_path()`
+enforces the `csv_files/` directory boundary with `os.path.realpath` and
+`os.path.commonpath` and rejects empty or dot (`"."`, `".."`) basenames.
 
 `MAX_ROWS` in `data/constants.py` caps how many content rows a set may
 contain (currently `80`). Import validation enforces that limit.
@@ -336,17 +340,20 @@ Pronunciation MP3s live under `tts_cache/<hash[:2]>/<hash>.mp3` plus a JSON
 sidecar (`learning_app/tts/`). Cache keys include provider, voice, language,
 and normalized text. Garbage collection keeps a recording while some set still
 speaks that phrase in that language. Phrases are read from the database, not
-by scanning `csv_files/`. The language is the set's stored `tts_language`, or
-the app language when that column is `NULL`. The same spelling in two
-languages is two live pairs.
+by scanning `csv_files/`, and both content fields and filled example sentences
+are split on `/` via `speakable_phrases()` to match playback. The language is
+the set's stored `tts_language`, or the app language when that column is
+`NULL`. The same spelling in two languages is two live pairs.
 
 GC runs after `delate_set`, after content saves with `prune_tts=True`, and
 after a set language is stored, enabled, or cleared. A Check does not run it.
 Empty shard folders may remain after GC.
 
 Playback is session-owned (`AppSession.speak`); screens must not construct
-`Audio`. The language and auto-speak used for a set are the effective values
-from [Per-set settings](#per-set-settings). App defaults live in preferences —
+`Audio`. Audio player initialization/playback failures and cache disk write
+errors are wrapped as `TtsError` so UI callers can handle them cleanly. The
+language and auto-speak used for a set are the effective values from
+[Per-set settings](#per-set-settings). App defaults live in preferences —
 see [Text to speech](../guides/state-and-persistence.md#text-to-speech).
 Signatures are in the [TTS API](../reference/tts.md).
 

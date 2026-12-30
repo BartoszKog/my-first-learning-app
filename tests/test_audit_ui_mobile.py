@@ -123,3 +123,63 @@ def test_review_stats_consistency_tiles_keep_equal_height_on_compact_widths():
         assert all(tile.height is None for tile in stats.consistency_tiles_row.controls)
     finally:
         AppSession.set_page(prev_page)
+
+
+def test_review_session_reduces_bottom_balance_padding_on_short_screens():
+    """Short viewports (< 640px height, e.g. 320x568) must use smaller bottom balance padding."""
+    from types import SimpleNamespace
+
+    from learning_app.ui.app_chrome import AppChrome
+    from learning_app.ui.route_paths import REVIEW_SESSION_ROUTE
+    from learning_app.ui.screens.review_session_control import (
+        _HEADER_BALANCE_HEIGHT,
+        ReviewSessionControl,
+    )
+
+    prev_page = AppSession._page
+    prev_appbar = AppChrome._appbar
+    prev_bottom = AppChrome._bottom_appbar
+    AppChrome._appbar = ft.AppBar()
+    AppChrome._bottom_appbar = ft.BottomAppBar()
+    page = SimpleNamespace(
+        on_keyboard_event=None,
+        update=lambda: None,
+        show_dialog=lambda _d: None,
+        width=320,
+        height=568,
+        window=SimpleNamespace(width=320, height=568),
+        platform=None,
+        route=REVIEW_SESSION_ROUTE,
+        padding=None,
+        views=[],
+    )
+    AppSession.set_page(page)
+    try:
+        session = ReviewSessionControl(page=page, width=265.6)
+        short = LayoutMetrics(
+            viewport_width=320,
+            viewport_height=568,
+            body_width=278.4,
+            form_width=265.6,
+            settings_width=256.0,
+            content_height=516.0,
+            breakpoint="compact",
+        )
+        session.apply_layout(short)
+        assert 0 < session.stage_balance.padding.bottom < 32
+
+        tall = LayoutMetrics(
+            viewport_width=360,
+            viewport_height=800,
+            body_width=313.2,
+            form_width=298.8,
+            settings_width=288.0,
+            content_height=748.0,
+            breakpoint="compact",
+        )
+        session.apply_layout(tall)
+        assert session.stage_balance.padding.bottom == _HEADER_BALANCE_HEIGHT
+    finally:
+        AppSession.set_page(prev_page)
+        AppChrome._appbar = prev_appbar
+        AppChrome._bottom_appbar = prev_bottom

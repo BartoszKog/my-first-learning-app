@@ -1,11 +1,12 @@
 """SQLite tables for the local learning-set and SRS review store.
 
-The schema defines six tables with UUID text keys, nullable per-set overrides
+The schema defines seven tables with UUID text keys, nullable per-set overrides
 and an ``include_in_reviews`` flag on ``learning_set``, ``checks`` and
-scheduling metadata on ``card``, visit counters on ``set_opened``, CSV
-migration markers on ``migrated_csv_file``, and decoupled SM-2 flashcard
-state/history on ``card_review`` and ``review_log``. There is no user and no
-API model; a later server can reuse these tables.
+scheduling metadata on ``card``, visit counters on ``set_opened``, per-check
+practice history on ``practice_log``, CSV migration markers on
+``migrated_csv_file``, and decoupled SM-2 flashcard state/history on
+``card_review`` and ``review_log``. There is no user and no API model; a later
+server can reuse these tables.
 """
 
 from __future__ import annotations
@@ -160,3 +161,31 @@ class ReviewLog(SQLModel, table=True):
     is_new_enrollment: bool = False
     interval_before: int = 0
     interval_after: int = 0
+
+
+class PracticeLog(SQLModel, table=True):
+    """Audit log of individual graded checks in main learning sets."""
+
+    __tablename__ = "practice_log"
+
+    id: str = Field(default_factory=new_id, primary_key=True)
+    card_id: str = Field(
+        sa_column=Column(
+            String,
+            ForeignKey("card.id", ondelete="CASCADE"),
+            nullable=False,
+            index=True,
+        )
+    )
+    set_id: str = Field(
+        sa_column=Column(
+            String,
+            ForeignKey("learning_set.id", ondelete="CASCADE"),
+            nullable=False,
+            index=True,
+        )
+    )
+    correct: bool = False
+    practiced_date: str = Field(index=True)
+    practiced_at: datetime
+

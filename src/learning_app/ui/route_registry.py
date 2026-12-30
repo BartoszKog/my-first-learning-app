@@ -33,8 +33,11 @@ from learning_app.ui.route_paths import (
     SET_LEARN_ROUTE,
     SET_LEARN_SESSION_ROUTE,
     SET_SETTINGS_ROUTE,
+    SET_STATS_ROUTE,
     SETTINGS_ROUTE,
+    STATS_ROUTE,
 )
+from learning_app.ui.screens.global_stats_control import GlobalStatsControl
 from learning_app.ui.screens.info_control import InfoControl
 from learning_app.ui.screens.review_hub_control import ReviewHubControl
 from learning_app.ui.screens.settings_control import SettingsControl
@@ -123,6 +126,14 @@ def _build_review_controls(page: ft.Page, _params: dict[str, str]) -> list[ft.Co
 
     width = LayoutMetricsStore.refresh(page).settings_width
     return [ReviewHubControl(page, width=width)]
+
+
+def _build_stats_controls(page: ft.Page, params: dict[str, str]) -> list[ft.Control]:
+    from learning_app.ui.layout_metrics import LayoutMetricsStore
+
+    width = LayoutMetricsStore.refresh(page).settings_width
+    scope = (params.get("scope") or "").strip().lower() or "all"
+    return [GlobalStatsControl(page, width=width, initial_scope=scope)]
 
 
 def _build_review_sets_controls(page: ft.Page, _params: dict[str, str]) -> list[ft.Control]:
@@ -240,6 +251,15 @@ def _build_learn_session_controls(page: ft.Page, params: dict[str, str]) -> list
     return [session]
 
 
+def _build_set_stats_controls(page: ft.Page, params: dict[str, str]) -> list[ft.Control] | None:
+    from learning_app.ui.screens.set_stats_control import SetStatsControl
+
+    file_name = params.get("file")
+    if not file_name or not _set_csv_exists(file_name):
+        return None
+    return [SetStatsControl(file_name, page=page, width=_content_width(page))]
+
+
 @dataclass(frozen=True)
 class RouteDef:
     """Describe all routing and presentation behavior for one route.
@@ -299,6 +319,17 @@ ROUTE_REGISTRY: tuple[RouteDef, ...] = (
         shell_layout_control=ReviewHubControl,
         drawer_label="Daily reviews",
         drawer_icon="STYLE",
+    ),
+    RouteDef(
+        path=STATS_ROUTE,
+        kind=RouteKind.SHELL,
+        body_wrapper=BodyWrapperKind.BOTTOM_INSET_SHELL,
+        layout_kind=LayoutKind.SHELL,
+        chrome=SHELL_CHROME[STATS_ROUTE],
+        build_factory=_build_stats_controls,
+        shell_layout_control=GlobalStatsControl,
+        drawer_label="Statistics",
+        drawer_icon="BAR_CHART",
     ),
     RouteDef(
         path=IMPORT_EXPORT_ROUTE,
@@ -380,6 +411,15 @@ ROUTE_REGISTRY: tuple[RouteDef, ...] = (
         chrome=None,
         build_factory=_build_learn_session_controls,
         vertical_alignment=ft.MainAxisAlignment.CENTER,
+        fallback_path=HOME_ROUTE,
+    ),
+    RouteDef(
+        path=SET_STATS_ROUTE,
+        kind=RouteKind.DEEP,
+        body_wrapper=BodyWrapperKind.DEEP,
+        layout_kind=LayoutKind.DEEP_FORM,
+        chrome=None,
+        build_factory=_build_set_stats_controls,
         fallback_path=HOME_ROUTE,
     ),
     RouteDef(

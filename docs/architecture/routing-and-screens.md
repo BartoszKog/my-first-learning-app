@@ -65,7 +65,7 @@ A Shell route is part of the application's main navigation:
 
 Shared chrome can include the AppBar, drawer, bottom bar, floating action
 button, and search button. A route does not need to display every element.
-Home, Daily reviews, Import/Export, Settings, and Info are Shell routes.
+Home, Daily reviews, Statistics, Import/Export, Settings, and Info are Shell routes.
 
 ![Shell screen with shared application chrome](../assets/architecture/shell-chrome.png){ .docs-screenshot }
 
@@ -84,7 +84,7 @@ A Deep route represents a task started from another screen:
 - it hides shared chrome,
 - finish or cancel it with `go_back()` to reveal the previous view.
 
-Create, Edit, Learn, Set settings, and the Daily review sub-screens (session,
+Create, Edit, Learn, Set settings, Set statistics, and the Daily review sub-screens (session,
 sets, cards, stats) are Deep routes. Create opens Edit with `push_view()`.
 After the first Save, `reanchor_edit_on_home()` rebuilds the stack as Home →
 Edit so Back returns to a fresh catalog instead of the create form. See
@@ -120,14 +120,16 @@ builds a `TilesContainer` and registers it with
 | --- | --- | --- | --- |
 | `/` | Shell | `TilesContainer` | Learning-set list (Home) with pinned `DailyReviewTile` |
 | `/review` | Shell | `ReviewHubControl` | Daily SRS review hub: today's queue summary, streak, 7-day progress chart, and entry points to session, sets, cards, and stats ([Daily SRS reviews](../concepts/daily-reviews.md)) |
+| `/stats` | Shell | `GlobalStatsControl` | Unified Statistics screen with `All`, `Learning sets`, and `SRS reviews` scopes: combined streak & consistency heatmap, 7-day stacked activity, global 5-state mastery, accuracy, and SRS charts |
 | `/import-export` | Shell | `ImportExportControl` | Import CSV and export tiles |
 | `/settings` | Shell | `SettingsControl` | Defaults (restore page settings to their original values), Appearance, text to speech, learn-queue settings, daily review limits, and demo-set install ([Theming](../guides/state-and-persistence.md#theming), [Text to speech](../guides/state-and-persistence.md#text-to-speech), [Learning](../guides/state-and-persistence.md#learning), [Daily reviews](../guides/state-and-persistence.md#daily-reviews), [Demo sets](data-and-storage.md#demo-sets)) |
 | `/info` | Shell | `InfoControl` | In-app product information |
 | `/create-set` | Deep | `CreateSetMenu` | Create an empty set, then open edit |
 | `/set/edit` | Deep | `EditSetMenu` | Edit cards for one set (preserves `card_id` for SRS) |
 | `/set/settings` | Deep | `SetSettingsMenu` | One set's learning/speech overrides ([Per-set settings](data-and-storage.md#per-set-settings)) and `include_in_reviews` toggle |
-| `/set/learn` | Deep | `WordFields` or `WordDefinitionField` (`session=False`) | Learn menu / word list |
+| `/set/learn` | Deep | `WordFields` or `WordDefinitionField` (`session=False`) | Learn menu / word list with 5-state mastery bar, dot filter chips with counts, and responsive action bar |
 | `/set/learn/session` | Deep | Same control (`session=True`) | Active learn session |
+| `/set/stats` | Deep | `SetStatsControl` | Per-set statistics: overview KPIs, 5-state mastery donut, accuracy bar with `Show Hardest` shortcut, and recent sessions chart |
 | `/review/session` | Deep | `ReviewSessionControl` | Active daily SRS flashcard session (optional `file` and `extra` query params) |
 | `/review/sets` | Deep | `ReviewSetsControl` | Per-set `include_in_reviews` toggle list with active/due/new counts |
 | `/review/cards` | Deep | `ReviewCardsControl` | Searchable `ListView` of active and excluded SRS cards with exclude/restore actions and `Hide excluded sets` filter |

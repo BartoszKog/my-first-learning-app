@@ -39,7 +39,7 @@ inside it.
 
 Call `FilePathManager.initialize()` and then `init_db()` once at startup
 (already done in `app.py`). `initialize()` creates `csv_files/`. `init_db()`
-creates the six tables, runs automatic `ALTER TABLE` migrations for older
+creates the seven tables, runs automatic `ALTER TABLE` migrations for older
 databases, and copies catalogued CSVs that are not yet listed in
 `migrated_csv_file`. When `FLET_APP_STORAGE_DATA` is unset, the CSV directory
 falls back to the process current working directory and the database file is
@@ -52,16 +52,17 @@ See the [File path manager API](../reference/file_path_manager.md) and the
 ## Tables
 
 Models are in `data/models.py`. Primary keys are UUID text (except
-`card_review`, which uses `card_id` directly). Card and visit rows use
-`ON DELETE CASCADE` from `learning_set`, and `card_review` / `review_log` rows
-use `ON DELETE CASCADE` from `card`. SQLite foreign keys are turned on for
-every connection.
+`card_review`, which uses `card_id` directly). Card, visit, and practice-log
+rows use `ON DELETE CASCADE` from `learning_set`, and `card_review`,
+`review_log`, and `practice_log` rows use `ON DELETE CASCADE` from `card`.
+SQLite foreign keys are turned on for every connection.
 
 | Table | Role |
 | --- | --- |
 | `learning_set` | One set: kind, title, subtitle, timestamps, override columns, `include_in_reviews`, and the basename screens still pass around |
 | `card` | One word-formation row or one definition pair, ordered by `position` |
 | `set_opened` | One entry into that set's learn screen, plus the grades given during the visit |
+| `practice_log` | Per-check audit log of graded main-learning checks used for daily streaks, heatmaps, and combined Learning + SRS activity charts |
 | `migrated_csv_file` | Basename of a CSV already copied in. Deleting the set does not delete this row |
 | `card_review` | Decoupled SM-2 spaced-repetition schedule for one card (`due_date`, interval, ease factor, reps, lapses, `excluded`) |
 | `review_log` | Audit log of individual SRS review grades used for daily caps, streaks, retention, and charts |
@@ -72,6 +73,8 @@ every connection.
 erDiagram
     learning_set ||--o{ card : "ON DELETE CASCADE"
     learning_set ||--o{ set_opened : "ON DELETE CASCADE"
+    learning_set ||--o{ practice_log : "ON DELETE CASCADE"
+    card ||--o{ practice_log : "ON DELETE CASCADE"
     card ||--o| card_review : "ON DELETE CASCADE"
     card ||--o{ review_log : "ON DELETE CASCADE"
     learning_set {
@@ -87,6 +90,12 @@ erDiagram
     set_opened {
         string id PK
         string set_id FK
+    }
+    practice_log {
+        string id PK
+        string card_id FK
+        string set_id FK
+        string practiced_date
     }
     migrated_csv_file {
         string file_name PK

@@ -12,6 +12,12 @@ body and fails if it is missing.
 ## [Unreleased]
 
 ### Added
+- Learning statistics, 5-state mastery visualization, and unified activity charts:
+  - Per-check `practice_log` SQLite table (with historical fallback to `set_opened` visits) and `data/learning_stats_service.py` providing canonical 5-state card classification (`Known`, `1 step left`, `Learning`, `Retry`, `To learn`), per-set accuracy/session stats, and combined Learning + SRS activity aggregation
+  - Upgraded `WordListMenu` with `SetMasteryBar` (5-state segmented mastery bar and balanced 1-row or 3+2 legend), five distinct card border colors, dot-led filter chips with live counts (`All`, `Previous session`, `Hardest`, `Retry`, `Learning`, `1 step left`, `To learn`, `Known`), and a responsive 4-button action bar that collapses **Back** to an icon button on narrow phones while keeping **Start** prominent beside **Set statistics** and **Set settings**
+  - Upgraded Home `ContentTile` bottom 5 px progress strip to display proportional 5-state mastery segments
+  - New Deep **Set statistics** screen (`/set/stats`, `SetStatsControl`) with overview KPIs, 5-state mastery donut, accuracy bar with a **Show Hardest** jump-back shortcut, and a 7-session stacked bar chart (`Correct / Mistakes` vs `Accuracy %`)
+  - New Shell **Statistics** screen (`/stats`, `GlobalStatsControl`, in the navigation drawer) unifying Learning sets and SRS reviews behind `All`, `Learning sets`, and `SRS reviews` scope chips (combined streak & consistency heatmap, 7-day stacked activity bar, global 5-state mastery, overall accuracy, and SRS charts)
 - Daily SRS flashcard reviews for `Known` (`1/1/0`) cards across learning sets:
   - Decoupled SM-2 scheduling tables (`card_review`, `review_log`) and per-set `learning_set.include_in_reviews` flag with automatic SQLite startup migration; cards auto-enroll due tomorrow when reaching `Known` and keep their SRS schedule across `EditSetMenu` edits (`card_id` preservation), **Set default progress** resets, and `Again` lapses
   - SM-2 scheduler (`data/srs.py`) with `04:00` local study-day rollover, `Again` / `Hard` / `Good` / `Easy` ratings, in-session re-queueing (`Again` ~3 cards, `Hard` at `reps == 0` ~7 cards) without stacking penalties, overdue interval scaling, anti-ease-hell `Good` ease recovery, deterministic interval fuzzing, and interval button previews

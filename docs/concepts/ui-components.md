@@ -45,10 +45,11 @@ use count) sits above the tiles outside search mode; Home and export stay in
 sync via `BodyRegistry` when both are on-page. Home registers the container
 with `BodyRegistry`; Import/Export does the same for export mode.
 
-On Home, `ContentTile` also draws a bottom progress strip from
-`get_set_learn_progress()` — the same weighted tenth-word progress as the
-learn-menu bar. Export tiles omit the strip. Returning to Home refreshes the
-shared `TilesContainer` so both `DailyReviewTile` and those bars stay current
+On Home, `ContentTile` also draws a 5 px bottom mastery strip from
+`get_set_mastery_counts()` showing proportional segments across the five
+learning states (`Known`, `1 step left`, `Learning`, `Retry`, `To learn`).
+Export tiles omit the strip. Returning to Home refreshes the shared
+`TilesContainer` so both `DailyReviewTile` and those strips stay current
 after a learn or review session.
 
 `ContentTile` opens learn, edit, or set settings via `push_view`, and offers
@@ -130,17 +131,20 @@ available. Phones and tablets (Android, iOS) omit that bar and do not register
 those session shortcuts.
 
 `WordListMenu` in `ui/screens/word_list_menu.py` sits beside these controls for
-the learn menu list; it is a screen helper, not under `components/`. Its
-settings button opens `/set/settings` for this set. Filter chips (`All`,
-`Previous session`, `Hardest`, `Learned`, `To learn`, `Known`) slice the list
-without changing what **Start** practices. **Hardest** includes every card with
-at least one mistake (`checks - correct_answers >= 1`, including `Known` cards),
-sorted by most mistakes first and then lower accuracy (`correct_answers /
-checks`), shows a muted mistake/accuracy footer on cards in that view only, and
-displays `No mistakes yet.` when none qualify. Speaker buttons on the
-list follow the set's effective speaker flags. A definition card also shows
-its example with the gaps filled when the card has one. The example speaker
-follows `speakers_example` and reads that filled sentence.
+the learn menu list; it is a screen helper, not under `components/`. It renders
+`SetMasteryBar` (5-state segmented bar with a balanced 1-row or 3+2 legend),
+dot-led filter chips with live counts (`All`, `Previous session`, `Hardest`,
+`Retry`, `Learning`, `1 step left`, `To learn`, `Known`) matching five card
+border colors, and a responsive bottom bar (`Back` collapses to an icon button
+on narrow screens while `Start` stays full alongside `/set/stats` and
+`/set/settings` icon buttons). **Hardest** includes every card with at least
+one mistake (`checks - correct_answers >= 1`, including `Known` cards), sorted
+by most mistakes first and then lower accuracy (`correct_answers / checks`),
+shows a muted mistake/accuracy footer on cards in that view only, and displays
+`No mistakes yet.` when none qualify. Speaker buttons on the list follow the
+set's effective speaker flags. A definition card also shows its example with
+the gaps filled when the card has one. The example speaker follows
+`speakers_example` and reads that filled sentence.
 
 **Ctrl+Enter** activates the primary action on these screens: **Start** on the
 word list, and **Check** / **Next** during a learn session on a non-mobile
@@ -183,20 +187,26 @@ extending `EditCardBase` over copying field layout into a new screen.
 `{}` with a word or phrase inside. The preview highlights each gap. A blank
 field means the card has no example.
 
-## Review charts
+## Review and learning charts
 
 | Class | Source | Role |
 | --- | --- | --- |
-| `WeeklyReviewBarChart` | `ui/components/review_charts.py` | 7-day stacked progress chart (Ratings vs New/Review mode with daily cap line + tomorrow forecast) |
-| `MaturityDonutChart` | same | Donut breakdown of active cards (New, Young, Mature >= 21d) |
-| `ActivityHeatmap` | same | Calendar consistency heatmap scaling in 3-week steps with viewport width |
+| `WeeklyReviewBarChart` | `ui/components/review_charts.py` | 7-day stacked SRS progress chart (Ratings vs New/Review mode with daily cap line + tomorrow forecast) |
+| `MaturityDonutChart` | same | Donut breakdown of active SRS cards (New, Young, Mature >= 21d) |
+| `ActivityHeatmap` | same | Calendar consistency heatmap scaling in 3-week steps with viewport width (teal or blue palette + custom tooltips) |
 | `RetentionSummaryBar` | same | 30-day non-`Again` retention rate and rating split bar |
 | `ForecastBarChart` | same | 14-day projected due + planned new workload chart |
+| `SetMasteryBar` | `ui/components/learning_charts.py` | Compact 5-state mastery bar with balanced 1-row (5) or 2-row (3+2) legend for `WordListMenu` |
+| `SetMasteryDonutChart` | same | 5-state mastery donut (`Known`, `1 step left`, `Learning`, `Retry`, `To learn`) |
+| `SetAccuracyBar` | same | Accuracy percentage bar with optional `Show Hardest` shortcut |
+| `RecentSessionsBarChart` | same | Up to 7 recent set sessions with `Correct / Mistakes` and `Accuracy %` toggle |
+| `CombinedWeeklyBarChart` | same | 7-day stacked activity bar combining `Learning sets` and `SRS reviews` |
 
-`ReviewHubControl` (`/review`) embeds `WeeklyReviewBarChart` for a quick glance,
-while `ReviewStatsControl` (`/review/stats`) composes all five charts in a
-centered, width-constrained `ListView`. All charts consume
-`ReviewProgressStats` from `data/review_service.py` and adapt colors to
+`ReviewHubControl` (`/review`) embeds `WeeklyReviewBarChart`, while
+`ReviewStatsControl` (`/review/stats`) composes the SRS charts.
+`SetStatsControl` (`/set/stats`) composes the per-set learning charts, and
+`GlobalStatsControl` (`/stats`) unifies Learning sets and SRS activity behind
+`All` / `Learning sets` / `SRS reviews` scope chips. All charts adapt colors to
 `AppTheme`.
 
 ## Search control

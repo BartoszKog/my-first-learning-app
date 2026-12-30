@@ -277,6 +277,69 @@ def _seed_srs_audit_history() -> None:
                 )
             )
 
+    _seed_learning_audit_history()
+
+
+def _seed_learning_audit_history() -> None:
+    """Seed deterministic SetOpened and PracticeLog history for /set/stats and /stats audits."""
+    from datetime import UTC, datetime, timedelta
+
+    from sqlmodel import select
+
+    from learning_app.data.models import LearningSet, PracticeLog, SetOpened
+    from learning_app.data.repository import _session, cards_for
+    from learning_app.data.srs import local_review_day
+
+    with _session() as session:
+        if session.exec(select(PracticeLog)).first() is not None:
+            return
+        stress_set = session.exec(
+            select(LearningSet).where(
+                LearningSet.source_file_name == STRESS_DEFINITIONS_FILE
+            )
+        ).first()
+        if stress_set is None:
+            return
+        set_id = stress_set.id
+
+    def_cards = cards_for(STRESS_DEFINITIONS_FILE)
+    if not def_cards:
+        return
+
+    today = local_review_day()
+    now_utc = datetime.now(UTC).replace(microsecond=0)
+    # 5 sessions across recent days (including today and a learning-only day 5 days ago)
+    session_specs = [
+        (5, 6, 4),
+        (4, 8, 5),
+        (3, 10, 7),
+        (1, 9, 8),
+        (0, 7, 6),
+    ]
+    with _session() as session:
+        for days_ago, total_checks, correct_count in session_specs:
+            day = today - timedelta(days=days_ago)
+            ts = now_utc - timedelta(days=days_ago, hours=1)
+            session.add(
+                SetOpened(
+                    set_id=set_id,
+                    opened_at=ts,
+                    checks=total_checks,
+                    correct_answers=correct_count,
+                )
+            )
+            for idx in range(total_checks):
+                card = def_cards[idx % len(def_cards)]
+                session.add(
+                    PracticeLog(
+                        card_id=card.id,
+                        set_id=set_id,
+                        correct=(idx < correct_count),
+                        practiced_date=day.isoformat(),
+                        practiced_at=ts + timedelta(seconds=idx * 15),
+                    )
+                )
+
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(

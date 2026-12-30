@@ -28,6 +28,10 @@ from learning_app.ui.keyboard_shortcuts import (
     push_ctrl_s_action,
 )
 from learning_app.ui.layout_metrics import LayoutMetrics
+from learning_app.ui.layout_tokens import (
+    EDIT_CARD_FIELD_MIN_WIDTH,
+    EDIT_CARD_FIELD_WIDTH_RATIO,
+)
 from learning_app.ui.navigation import go_back, navigate_to, reanchor_edit_on_home
 from learning_app.ui.page_functions import create_alert_dialog
 from learning_app.ui.routable_screen import RoutableScreenMixin
@@ -117,16 +121,30 @@ class EditSetMenu(RoutableScreenMixin, ft.Column):
             self.buttons_row,
         ]
 
+    @staticmethod
+    def _card_field_width(form_width: float) -> float:
+        # Keeps narrow phones (<= 390px) at EDIT_CARD_FIELD_MIN_WIDTH while
+        # scaling wide cards to EDIT_CARD_FIELD_WIDTH_RATIO (~2/3) with side padding.
+        min_w = float(EDIT_CARD_FIELD_MIN_WIDTH)
+        target = float(form_width) * float(EDIT_CARD_FIELD_WIDTH_RATIO)
+        max_inside_card = max(min_w, float(form_width) - 52.0)
+        return min(max(min_w, target), max_inside_card)
+
     def __populate_cards(self, words):
         self.lv.controls.clear()
         self.lv.edited = False
         self.lv.deleted_indexes = []
+        field_width = self._card_field_width(self._form_width)
 
         for i in range(len(words)):
             if self.kind == "words":
-                self.lv.controls.append(EditCardWords(self.lv, words_row=words.iloc[i]))
+                self.lv.controls.append(
+                    EditCardWords(self.lv, width=field_width, words_row=words.iloc[i])
+                )
             elif self.kind == "definitions":
-                self.lv.controls.append(EditCardDefinitions(self.lv, words_row=words.iloc[i]))
+                self.lv.controls.append(
+                    EditCardDefinitions(self.lv, width=field_width, words_row=words.iloc[i])
+                )
 
         self.lv.controls.append(self.addButton)
 
@@ -139,6 +157,10 @@ class EditSetMenu(RoutableScreenMixin, ft.Column):
         self._form_width = metrics.form_width
         self.main_container.width = metrics.form_width
         self.buttons_row.width = metrics.form_width
+        field_width = self._card_field_width(metrics.form_width)
+        for control in self.lv.controls:
+            if isinstance(control, (EditCardWords, EditCardDefinitions)):
+                control.set_field_width(field_width)
         self.update_if_mounted()
 
     def did_mount(self):
@@ -182,10 +204,11 @@ class EditSetMenu(RoutableScreenMixin, ft.Column):
 
         self.lv.auto_scroll = True
         self.lv.controls.remove(self.addButton)
+        field_width = self._card_field_width(self._form_width)
         if self.kind == "words":
-            self.lv.controls.append(EditCardWords(self.lv))
+            self.lv.controls.append(EditCardWords(self.lv, width=field_width))
         elif self.kind == "definitions":
-            self.lv.controls.append(EditCardDefinitions(self.lv))
+            self.lv.controls.append(EditCardDefinitions(self.lv, width=field_width))
 
         self.lv.controls.append(self.addButton)
         self.update()

@@ -30,7 +30,7 @@ class EditCardBase(ft.Card):
         words_row: Optional existing DataFrame row to preload.
     """
 
-    def __init__(self, lv_parent: ft.ListView, width: int, fields: dict, words_row=None):
+    def __init__(self, lv_parent: ft.ListView, width: float, fields: dict, words_row=None):
         super().__init__()
         self.margin = 10
         self.index = None  # to check index from file
@@ -70,7 +70,7 @@ class EditCardBase(ft.Card):
             else:
                 asyncio.create_task(scroll_after_delete())
 
-            snackbar_word = self.dict_word_fields[list(fields.keys())[0]].value
+            snackbar_word = self.dict_word_fields[next(iter(fields.keys()))].value
             for label in list(fields.keys())[1:]:
                 if snackbar_word == "":
                     snackbar_word = self.dict_word_fields[label].value
@@ -126,7 +126,7 @@ class EditCardBase(ft.Card):
             self.error_label.value = ""
             self.error_label.visible = False
 
-        for label, field in self.dict_word_fields.items():
+        for field in self.dict_word_fields.values():
             if field.value.strip():
                 if AppTheme.is_dark_mode():
                     field.color = self.font_text_field_color_dark_theme
@@ -154,6 +154,10 @@ class EditCardBase(ft.Card):
     def has_changes(self):
         return self.edited
 
+    def set_field_width(self, width: float) -> None:
+        for word_field in self.dict_word_fields.values():
+            word_field.width = width
+
     def get_index(self):
         return self.index
 
@@ -161,7 +165,7 @@ class EditCardBase(ft.Card):
 class EditCardWords(EditCardBase):
     """Edit card with parts-of-speech fields for a words set."""
 
-    def __init__(self, lv_parent: ft.ListView, width: int = 250, words_row=None):
+    def __init__(self, lv_parent: ft.ListView, width: float = 250, words_row=None):
         fields = {
             PartsOfSpeech.VERB.value: ft.TextField(),
             PartsOfSpeech.PERSON.value: ft.TextField(),
@@ -175,7 +179,7 @@ class EditCardWords(EditCardBase):
 class EditCardDefinitions(EditCardBase):
     """Edit card with word, definition, and an optional example sentence."""
 
-    def __init__(self, lv_parent: ft.ListView, width: int = 250, words_row=None):
+    def __init__(self, lv_parent: ft.ListView, width: float = 250, words_row=None):
         fields = {
             WordDefinitions.WORD.value: ft.TextField(),
             WordDefinitions.DEFINITION.value: ft.TextField(
@@ -236,6 +240,12 @@ class EditCardDefinitions(EditCardBase):
             self.example_field.value = stored_example
             self._set_example_open(True)
         self.validate_fields()
+
+    def set_field_width(self, width: float) -> None:
+        super().set_field_width(width)
+        self.example_help.width = width
+        self.example_field.width = width
+        self.example_preview.width = width
 
     def validate_fields(self, e=None):
         super().validate_fields(e)

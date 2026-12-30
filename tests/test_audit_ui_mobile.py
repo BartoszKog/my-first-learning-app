@@ -186,3 +186,62 @@ def test_review_session_reduces_bottom_balance_padding_on_short_screens():
         AppSession.set_page(prev_page)
         AppChrome._appbar = prev_appbar
         AppChrome._bottom_appbar = prev_bottom
+
+
+def test_edit_set_menu_scales_card_fields_on_wide_screens_via_tokens():
+    """EditCard fields stay 250px on narrow phones and scale to 2/3 of form_width on wide screens."""
+    from types import SimpleNamespace
+
+    import pytest
+
+    from learning_app.ui.components.edit_cards import EditCardDefinitions
+    from learning_app.ui.layout_tokens import (
+        EDIT_CARD_FIELD_MIN_WIDTH,
+        EDIT_CARD_FIELD_WIDTH_RATIO,
+    )
+
+    _seed_definitions_set("UiAuditWideFields_definitions.csv")
+    menu = EditSetMenu("UiAuditWideFields_definitions.csv", width=298.8)
+
+    card = menu.lv.controls[0]
+    assert isinstance(card, EditCardDefinitions)
+    assert card.dict_word_fields[WordDefinitions.WORD.value].width == EDIT_CARD_FIELD_MIN_WIDTH
+    assert card.example_field.width == EDIT_CARD_FIELD_MIN_WIDTH
+
+    wide = LayoutMetrics(
+        viewport_width=1280,
+        viewport_height=800,
+        body_width=720.0,
+        form_width=686.9,
+        settings_width=662.1,
+        content_height=748.0,
+        breakpoint="wide",
+    )
+    menu.apply_layout(wide)
+    expected_wide = pytest.approx(686.9 * EDIT_CARD_FIELD_WIDTH_RATIO)
+    assert card.dict_word_fields[WordDefinitions.WORD.value].width == expected_wide
+    assert card.dict_word_fields[WordDefinitions.DEFINITION.value].width == expected_wide
+    assert card.example_field.width == expected_wide
+    assert card.example_help.width == expected_wide
+    assert card.example_preview.width == expected_wide
+
+    # Newly added cards via '+' inherit the active responsive field width
+    menu.update = lambda: None
+    menu.on_add_click(SimpleNamespace(page=SimpleNamespace(show_dialog=lambda _d: None)))
+    added_card = menu.lv.controls[-2]
+    assert isinstance(added_card, EditCardDefinitions)
+    assert added_card.dict_word_fields[WordDefinitions.WORD.value].width == expected_wide
+
+    # Resizing back to 360px phone restores EDIT_CARD_FIELD_MIN_WIDTH
+    narrow = LayoutMetrics(
+        viewport_width=360,
+        viewport_height=800,
+        body_width=313.2,
+        form_width=298.8,
+        settings_width=288.0,
+        content_height=748.0,
+        breakpoint="compact",
+    )
+    menu.apply_layout(narrow)
+    assert card.dict_word_fields[WordDefinitions.WORD.value].width == EDIT_CARD_FIELD_MIN_WIDTH
+    assert added_card.example_field.width == EDIT_CARD_FIELD_MIN_WIDTH

@@ -521,12 +521,18 @@ class WordListMenu(ft.Column):
             on_click=on_button_click,
             tooltip="Back (Ctrl+B)",
         )
-        self.compact_back_button = ft.FilledTonalIconButton(
-            icon=ft.Icons.ARROW_BACK,
+        self.compact_back_button = ft.Button(
+            content=ft.Icon(ft.Icons.ARROW_BACK, size=22),
+            width=40,
+            height=40,
+            style=ft.ButtonStyle(
+                shape=ft.CircleBorder(),
+                padding=ft.Padding.all(0),
+            ),
             on_click=on_button_click,
             tooltip="Back (Ctrl+B)",
         )
-        self.stats_button = ft.FilledTonalIconButton(
+        self.stats_button = ft.OutlinedIconButton(
             icon=ft.Icons.BAR_CHART,
             on_click=on_button_click,
             tooltip="Set statistics",

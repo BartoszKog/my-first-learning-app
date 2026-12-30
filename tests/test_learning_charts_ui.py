@@ -175,7 +175,9 @@ def test_word_list_menu_responsive_action_bar_and_five_state_filters(monkeypatch
         menu.stats_button,
         menu.settings_button,
     ]
+    assert isinstance(menu.compact_back_button, ft.Button)
     assert isinstance(menu.start_button, ft.FilledButton)
+    assert isinstance(menu.stats_button, ft.OutlinedIconButton)
 
     # Wide width: Back expands back to full labeled Button
     menu.apply_layout(_metrics(1280, 680))

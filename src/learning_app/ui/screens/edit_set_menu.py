@@ -342,6 +342,7 @@ class EditSetMenu(RoutableScreenMixin, ft.Column):
         if leave:
             navigate_to(e.page, HOME_ROUTE)
         elif first_create_save:
+            self.__reload_cards()
             reanchor_edit_on_home(e.page, self.file_name)
         else:
             self.__reload_cards()

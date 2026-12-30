@@ -211,7 +211,7 @@ def test_hardest_ranks_by_mistakes_then_lower_accuracy_and_includes_known():
         "1 mistake · 75% correct",
     ]
     assert cards[-1].is_known()
-    assert cards[-1].border.top.color in {ft.Colors.TEAL_400, ft.Colors.TEAL_600}
+    assert cards[-1].border.top.color == ft.Colors.GREEN_ACCENT_700
 
 
 def test_mistake_footer_appears_only_in_hardest_view():

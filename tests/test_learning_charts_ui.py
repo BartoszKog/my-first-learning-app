@@ -177,7 +177,7 @@ def test_word_list_menu_responsive_action_bar_and_five_state_filters(monkeypatch
     ]
     assert isinstance(menu.compact_back_button, ft.Button)
     assert isinstance(menu.start_button, ft.FilledButton)
-    assert isinstance(menu.stats_button, ft.OutlinedIconButton)
+    assert isinstance(menu.stats_button, ft.Button)
 
     # Wide width: Back expands back to full labeled Button
     menu.apply_layout(_metrics(1280, 680))
@@ -198,6 +198,12 @@ def test_word_list_menu_responsive_action_bar_and_five_state_filters(monkeypatch
         if state_key == "Learning":
             assert {card.border.top.color for card in menu.lv.controls} == {
                 menu.lv.controls[0].border.top.color
+            }
+        elif state_key == "Known":
+            assert menu.lv.controls[0].border.top.color == ft.Colors.GREEN_ACCENT_700
+            assert menu.dict_filter_chips["Known"].leading.bgcolor in {
+                ft.Colors.TEAL_400,
+                ft.Colors.TEAL_600,
             }
 
     # Stats button navigates to SET_STATS_ROUTE with file query parameter

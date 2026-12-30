@@ -59,7 +59,7 @@ BORDERS = {
     STATE_RETRY: ft.Border.all(1.5, ft.Colors.RED_400),
     STATE_LEARNING: ft.Border.all(1.5, ft.Colors.ORANGE_400),
     STATE_ONE_STEP: ft.Border.all(1.5, ft.Colors.ORANGE_400),
-    STATE_KNOWN: ft.Border.all(1.5, ft.Colors.TEAL_400),
+    STATE_KNOWN: ft.Border.all(1.5, ft.Colors.GREEN_ACCENT_700),
 }
 
 
@@ -70,8 +70,11 @@ def _status_border(status: str) -> ft.Border:
     dark-mode width, and mutating them only showed up the next time a card
     was built. ``1 step left`` cards share the orange ``Learning`` border so
     users cannot peek at which specific cards are one step away from ``Known``.
+    ``Known`` cards keep the classic ``GREEN_ACCENT_700`` border.
     """
     width = 1.5 if AppTheme.is_dark_mode() else 3
+    if status == STATE_KNOWN:
+        return ft.Border.all(width, ft.Colors.GREEN_ACCENT_700)
     visual_status = STATE_LEARNING if status == STATE_ONE_STEP else status
     return ft.Border.all(width, state_color(visual_status, for_border=True))
 
@@ -521,20 +524,25 @@ class WordListMenu(ft.Column):
             on_click=on_button_click,
             tooltip="Back (Ctrl+B)",
         )
-        self.compact_back_button = ft.Button(
-            content=ft.Icon(ft.Icons.ARROW_BACK, size=22),
-            width=40,
-            height=40,
-            style=ft.ButtonStyle(
-                shape=ft.CircleBorder(),
-                padding=ft.Padding.all(0),
-            ),
-            on_click=on_button_click,
+        def _circular_button(icon: ft.IconData, *, tooltip: str) -> ft.Button:
+            return ft.Button(
+                content=ft.Icon(icon, size=22),
+                width=40,
+                height=40,
+                style=ft.ButtonStyle(
+                    shape=ft.CircleBorder(),
+                    padding=ft.Padding.all(0),
+                ),
+                on_click=on_button_click,
+                tooltip=tooltip,
+            )
+
+        self.compact_back_button = _circular_button(
+            ft.Icons.ARROW_BACK,
             tooltip="Back (Ctrl+B)",
         )
-        self.stats_button = ft.OutlinedIconButton(
-            icon=ft.Icons.BAR_CHART,
-            on_click=on_button_click,
+        self.stats_button = _circular_button(
+            ft.Icons.BAR_CHART,
             tooltip="Set statistics",
         )
         self.settings_button = ft.FilledTonalIconButton(

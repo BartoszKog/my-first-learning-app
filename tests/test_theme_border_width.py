@@ -50,7 +50,7 @@ def test_word_card_uses_the_new_theme_width_on_the_first_build(restore_theme_mod
     AppTheme.theme_mode = ft.ThemeMode.DARK
     next_dark_card = WordContainer(_row(good=True, in_a_row=True), 250)
     assert _widths(next_dark_card.border) == {1.5}
-    assert next_dark_card.border.top.color == ft.Colors.TEAL_400
+    assert next_dark_card.border.top.color == ft.Colors.GREEN_ACCENT_700
     assert _widths(light_card.border) == {3}
 
 
@@ -69,7 +69,7 @@ def test_five_state_cards_share_orange_for_learning_and_one_step_left(restore_th
     assert one_step.border.top.color == ft.Colors.ORANGE_700
     assert learning.border.top.color == ft.Colors.ORANGE_700
     assert retry.border.top.color == ft.Colors.RED_600
-    assert known.border.top.color == ft.Colors.TEAL_600
+    assert known.border.top.color == ft.Colors.GREEN_ACCENT_700
     assert to_learn.border.top.color == ft.Colors.BLUE_GREY_500
     assert len({c.border.top.color for c in (one_step, learning, retry, known, to_learn)}) == 4
     assert learning.border is not BORDERS["Learning"]

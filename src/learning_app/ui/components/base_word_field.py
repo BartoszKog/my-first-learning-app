@@ -289,8 +289,8 @@ class BaseWordField(ft.Column):
         if not self._shortcuts_enabled() or self._ctrl_enter_registered:
             return
         page = self._get_page()
-        push_ctrl_enter_action(page, self._on_ctrl_enter)
-        push_ctrl_shift_enter_action(page, self._on_ctrl_shift_enter)
+        push_ctrl_enter_action(page, self._on_ctrl_enter, owner=self)
+        push_ctrl_shift_enter_action(page, self._on_ctrl_shift_enter, owner=self)
         self._ctrl_enter_registered = True
 
     def _unregister_ctrl_enter(self):

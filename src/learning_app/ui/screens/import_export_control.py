@@ -11,6 +11,7 @@ from learning_app.ui.app_chrome import AppChrome
 from learning_app.ui.app_session import AppSession
 from learning_app.ui.body_registry import BodyRegistry
 from learning_app.ui.components.tiles_container import TilesContainer
+from learning_app.ui.layout_host import control_is_on_page
 from learning_app.ui.layout_metrics import LayoutMetrics, is_android_platform
 from learning_app.ui.page_functions import create_alert_dialog
 from learning_app.ui.routable_screen import RoutableScreenMixin
@@ -184,6 +185,10 @@ class ImportExportControl(RoutableScreenMixin, ft.Container):
         self.validation_requires_specific_actions = None
         self.validation_has_statistics = None
         self.validation_data_type = None
+        self._temp_csv_path: str | None = None
+
+    def will_unmount(self):
+        self.__cleanup_temp_file()
 
     def apply_layout(self, metrics: LayoutMetrics | None = None):
         metrics = self.resolve_layout_metrics(metrics)
@@ -253,7 +258,18 @@ class ImportExportControl(RoutableScreenMixin, ft.Container):
         self.cancel_button.disabled = False
         self.add_set_button.disabled = False
         self.__enable_menu_button()
-        self.update()
+        self.update_if_mounted()
+
+    def __cleanup_temp_file(self, path: str | None = None) -> None:
+        target = self._temp_csv_path if path is None else path
+        if path is None or target == self._temp_csv_path:
+            self._temp_csv_path = None
+        if not target:
+            return
+        try:
+            os.unlink(target)
+        except OSError:
+            pass
 
     def __on_choose_file_click(self, e):
         if AppSession.is_navigation_disabled():
@@ -272,13 +288,15 @@ class ImportExportControl(RoutableScreenMixin, ft.Container):
             return file.path
         if not file.bytes:
             return None
-        suffix = Path(file.name).suffix or ".csv"
+        suffix = Path(file.name).suffix if file.name else ".csv"
         fd, temp_path = tempfile.mkstemp(suffix=suffix)
         with os.fdopen(fd, "wb") as temp_file:
             temp_file.write(file.bytes)
         return temp_path
 
     async def __pick_csv_file(self):
+        was_mounted = control_is_on_page(self)
+        pending_temp_path: str | None = None
         try:
             files = await self.csv_file_selector.pick_files(
                 allow_multiple=False,
@@ -287,6 +305,9 @@ class ImportExportControl(RoutableScreenMixin, ft.Container):
                 dialog_title="Select csv file to import",
                 with_data=True,
             )
+
+            if was_mounted and not control_is_on_page(self):
+                return
 
             if not files:
                 if self.__user_has_chosen_file():
@@ -297,6 +318,9 @@ class ImportExportControl(RoutableScreenMixin, ft.Container):
 
             file = files[0]
             resolved_path = self.__resolve_picked_csv_path(file)
+            is_temp_path = (not bool(file.path)) and bool(resolved_path)
+            if is_temp_path:
+                pending_temp_path = resolved_path
 
             if not resolved_path:
                 if self.__user_has_chosen_file():
@@ -316,6 +340,11 @@ class ImportExportControl(RoutableScreenMixin, ft.Container):
             )
 
             if validation_result["is_valid"]:
+                old_temp = self._temp_csv_path
+                self._temp_csv_path = resolved_path if is_temp_path else None
+                pending_temp_path = None
+                if old_temp and old_temp != self._temp_csv_path:
+                    self.__cleanup_temp_file(old_temp)
                 suggestion = (validation_result["name_suggestion"] or "")[:TITLE_MAX_LENGTH]
                 self.title_field.value = capitalize_first(suggestion)
                 self.subtitle_field.value = ""
@@ -326,6 +355,9 @@ class ImportExportControl(RoutableScreenMixin, ft.Container):
                     warning_title = "Warnings" if len(validation_result["warnings"]) > 1 else "Warning"
                     create_alert_dialog(self.page, warning_title, "\n".join(validation_result["warnings"]))
             else:
+                if is_temp_path:
+                    self.__cleanup_temp_file(resolved_path)
+                    pending_temp_path = None
                 if validation_result["errors"]:
                     error_title = "Errors" if len(validation_result["errors"]) > 1 else "Error"
                     create_alert_dialog(self.page, error_title, "\n".join(validation_result["errors"]))
@@ -334,9 +366,12 @@ class ImportExportControl(RoutableScreenMixin, ft.Container):
                 else:
                     self.__make_layout_before_chosen_file()
         finally:
+            if pending_temp_path is not None:
+                self.__cleanup_temp_file(pending_temp_path)
             self.__enable_all_import_controls()
 
     def __layout_after_adding_set(self):
+        self.__cleanup_temp_file()
         self.chosen_file = None
         self.chosen_file_path = None
         self.tiles_of_sets.refresh_content()
@@ -484,6 +519,7 @@ class ImportExportControl(RoutableScreenMixin, ft.Container):
         self.update()
 
     def __on_cancel_button_click(self, e):
+        self.__cleanup_temp_file()
         self.__make_layout_before_chosen_file()
         self.__android_center_import_controls_alignment()
 
@@ -514,7 +550,8 @@ class ImportExportControl(RoutableScreenMixin, ft.Container):
 
     def __show_search_button(self, choice: bool):
         AppChrome.get_search_button().visible = choice
-        self.page.update()
+        if control_is_on_page(self):
+            self.page.update()
 
     def set_tab_bar_visible(self, visible: bool) -> None:
         """Show or hide the Import/Export tab bar and export tip (e.g. during search)."""
@@ -529,13 +566,25 @@ class ImportExportControl(RoutableScreenMixin, ft.Container):
 
     def __disable_menu_button(self):
         # disable menu button in bottom appbar
-        self.page.bottom_appbar.content.controls[0].disabled = True
-        self.page.update()
+        bottom_appbar = AppChrome.get_bottom_appbar()
+        if bottom_appbar and bottom_appbar.content and bottom_appbar.content.controls:
+            bottom_appbar.content.controls[0].disabled = True
+        if control_is_on_page(self):
+            self.page.update()
 
     def __enable_menu_button(self):
-        # enable menu button in bottom appbar
-        self.page.bottom_appbar.content.controls[0].disabled = False
-        self.page.update()
+        # enable menu button in bottom appbar even if this screen was unmounted
+        bottom_appbar = AppChrome.get_bottom_appbar()
+        if bottom_appbar and bottom_appbar.content and bottom_appbar.content.controls:
+            bottom_appbar.content.controls[0].disabled = False
+        page = self.page if control_is_on_page(self) else None
+        if page is None:
+            try:
+                page = AppSession.get_page()
+            except AssertionError:
+                page = None
+        if page is not None:
+            page.update()
 
     def __make_compact_bottom_appbar_height(self):
         AppChrome.set_bottom_appbar_height(ImportExportControl.MINIMAL_BOTTOM_APP_BAR_HEIGHT)

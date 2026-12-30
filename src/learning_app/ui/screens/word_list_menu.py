@@ -1,5 +1,3 @@
-from typing import Dict
-
 import flet as ft
 import pandas as pd
 
@@ -20,15 +18,22 @@ from learning_app.data.constants import (
     StatsColumns,
     WordDefinitions,
 )
-from learning_app.data.example_sentence import display_form, filled_sentence, preview_parts
+from learning_app.data.example_sentence import (
+    display_form,
+    filled_sentence,
+    preview_parts,
+)
 from learning_app.data.set_settings import EffectiveSetSettings, effective_set_settings
 from learning_app.tts import TtsError, TtsNetworkError
 from learning_app.ui.app_session import AppSession
+from learning_app.ui.app_theme import AppTheme
 from learning_app.ui.components.controls import ProgressBar
+from learning_app.ui.keyboard_shortcuts import (
+    pop_ctrl_enter_action,
+    push_ctrl_enter_action,
+)
 from learning_app.ui.layout_host import control_is_on_page
 from learning_app.ui.layout_metrics import LayoutMetrics, LayoutMetricsStore
-from learning_app.ui.app_theme import AppTheme
-from learning_app.ui.keyboard_shortcuts import pop_ctrl_enter_action, push_ctrl_enter_action
 from learning_app.ui.navigation import go_back, push_view
 from learning_app.ui.page_functions import create_alert_dialog
 from learning_app.ui.route_paths import SET_LEARN_SESSION_ROUTE, SET_SETTINGS_ROUTE
@@ -225,9 +230,10 @@ class WordContainer(ft.Container):
         columns_words.extend(stats_columns)
         columns_definitions.extend(stats_columns)
 
-        assert all([col in words_row.index for col in columns_words]) or \
-            all([col in words_row.index for col in columns_definitions]) \
-            , "The row must have correct columns."
+        assert (
+            all(col in words_row.index for col in columns_words)
+            or all(col in words_row.index for col in columns_definitions)
+        ), "The row must have correct columns."
 
         self.padding = 10
 
@@ -392,10 +398,7 @@ class WordContainer(ft.Container):
         return self.known
 
     def is_learned(self):
-        if not self.to_learn and not self.known:
-            return True
-        else:
-            return False
+        return bool(not self.to_learn and not self.known)
 
     def was_in_previous_session(self):
         return self.in_previous_session
@@ -412,7 +415,7 @@ class WordListMenu(ft.Column):
         self.kind = get_kind_of_file_and_validate(file_name)
 
         self.words = AppData(file_name)
-        self.dict_filter_chips: Dict[str, ft.Chip] = {}
+        self.dict_filter_chips: dict[str, ft.Chip] = {}
 
         labels_chips = [
             "All",
@@ -436,7 +439,7 @@ class WordListMenu(ft.Column):
                 label=ft.Text(label),
                 check_color=COLORS_CHECKS[label],
                 on_select=chip_selected,
-                selected=True if label == "All" else False,
+                selected=label == "All",
             )
 
         self.filter_chips_row = ft.Container(
@@ -584,17 +587,13 @@ class WordListMenu(ft.Column):
                 self.lv.controls.append(wc)
 
     def __should_add_word(self, label, wc):
-        if label == "Learned" and wc.is_learned():
-            return True
-        elif label == "To learn" and wc.is_to_learn():
-            return True
-        elif label == "Known" and wc.is_known():
-            return True
-        elif label == "All":
-            return True
-        elif label == "Previous session" and wc.was_in_previous_session():
-            return True
-        return False
+        return bool(
+            (label == "Learned" and wc.is_learned())
+            or (label == "To learn" and wc.is_to_learn())
+            or (label == "Known" and wc.is_known())
+            or label == "All"
+            or (label == "Previous session" and wc.was_in_previous_session())
+        )
 
     def __update_bp(self):
         self.bp.set_certain_qty(self.words.progress_points())
@@ -606,7 +605,7 @@ class WordListMenu(ft.Column):
         self.__update_lv()
         self.__update_bp()
         if not self._ctrl_enter_registered:
-            push_ctrl_enter_action(self.page, self._on_ctrl_enter)
+            push_ctrl_enter_action(self.page, self._on_ctrl_enter, owner=self)
             self._ctrl_enter_registered = True
 
     def will_unmount(self):

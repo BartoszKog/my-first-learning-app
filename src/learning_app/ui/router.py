@@ -569,6 +569,7 @@ async def pop_route_view(page: ft.Page):
         return
 
     page.views.pop()
+    _sync_open_learning_visits(page)
     top_view = page.views[-1]
     full_route = top_view.route or HOME_ROUTE
 

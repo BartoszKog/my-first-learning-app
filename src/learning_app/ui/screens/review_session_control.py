@@ -76,6 +76,8 @@ _WORD_FORM_LABELS: tuple[tuple[str, str], ...] = (
 # so tall cards on short screens clamp below the progress bar without losing bottom
 # viewport space or overlapping the header.
 _HEADER_BALANCE_HEIGHT = 105
+_SHORT_SCREEN_HEIGHT_THRESHOLD = 640
+_SHORT_SCREEN_BALANCE_HEIGHT = 12
 
 
 @dataclass
@@ -282,7 +284,9 @@ class ReviewSessionControl(RoutableScreenMixin, ft.Column):
         )
         self.stage_balance = ft.Container(
             content=self.card_stage,
-            padding=ft.Padding.only(bottom=_HEADER_BALANCE_HEIGHT),
+            padding=ft.Padding.only(
+                bottom=self._stage_balance_bottom(initial_metrics.viewport_height)
+            ),
             width=width,
         )
         self.stage_column = ft.Column(
@@ -534,14 +538,24 @@ class ReviewSessionControl(RoutableScreenMixin, ft.Column):
     def _build_definition_card(self, item: ReviewQueueItem) -> None:
         settings = effective_set_settings(item.set_file_name)
         inner_width = max(0, self._form_width - 32)
-        controls: list[ft.Control] = [
-            self._card_header_control("Definition", item),
+        definition_text = (
             ft.Text(
+                item.definition,
+                size=18,
+                text_align=ft.TextAlign.CENTER,
+                width=inner_width,
+            )
+            if (self._form_width < 290 and len(item.definition) > 80)
+            else ft.Text(
                 item.definition,
                 theme_style=ft.TextThemeStyle.TITLE_LARGE,
                 text_align=ft.TextAlign.CENTER,
                 width=inner_width,
-            ),
+            )
+        )
+        controls: list[ft.Control] = [
+            self._card_header_control("Definition", item),
+            definition_text,
         ]
 
         valid_example = (
@@ -948,13 +962,17 @@ class ReviewSessionControl(RoutableScreenMixin, ft.Column):
             is_retry=item.in_session_requeue,
             fuzz_seed=review_fuzz_seed(item.card_id, self._study_day),
         )
-        token, next_state, requeue = record_review_grade(
+        result = record_review_grade(
             item.card_id,
             rating,
             today=self._study_day,
             is_new_enrollment=item.is_new_enrollment,
             is_retry=item.in_session_requeue,
         )
+        if result is None:
+            self._skip_deleted_card(item)
+            return
+        token, next_state, requeue = result
         self.rating_counts[rating] += 1
 
         if requeue:
@@ -987,6 +1005,12 @@ class ReviewSessionControl(RoutableScreenMixin, ft.Column):
         )
         self._advance_to_next_card()
 
+    def _skip_deleted_card(self, item: ReviewQueueItem) -> None:
+        self.queue = [queued for queued in self.queue if queued.card_id != item.card_id]
+        if item.card_id not in self.completed_card_ids:
+            self.initial_count = max(0, self.initial_count - 1)
+        self._advance_to_next_card()
+
     def on_exclude_click(self, e=None) -> None:
         if time.monotonic() < self._exclude_locked_until:
             return
@@ -1001,6 +1025,7 @@ class ReviewSessionControl(RoutableScreenMixin, ft.Column):
 
         exclude_token = exclude_card_from_review(item.card_id, today=self._study_day)
         if exclude_token is None:
+            self._skip_deleted_card(item)
             return
 
         self.queue = [queued for queued in self.queue if queued.card_id != item.card_id]
@@ -1129,11 +1154,20 @@ class ReviewSessionControl(RoutableScreenMixin, ft.Column):
         side_buttons_width = 160 if form_width >= 420 else 120
         return max(48.0, form_width - side_buttons_width - 8 - 20 - 15 - 6)
 
+    @staticmethod
+    def _stage_balance_bottom(viewport_height: float) -> float:
+        if viewport_height < _SHORT_SCREEN_HEIGHT_THRESHOLD:
+            return _SHORT_SCREEN_BALANCE_HEIGHT
+        return _HEADER_BALANCE_HEIGHT
+
     def apply_layout(self, metrics: LayoutMetrics | None = None) -> None:
         metrics = self.resolve_layout_metrics(metrics)
         width_changed = abs(metrics.form_width - self._form_width) >= 0.5
         self._form_width = metrics.form_width
-        inner_width = max(0, metrics.form_width - 32)
+        is_short = metrics.viewport_height < _SHORT_SCREEN_HEIGHT_THRESHOLD
+        card_pad = 12 if is_short else 16
+        inner_width = max(0, metrics.form_width - 2 * card_pad)
+        self.spacing = 8 if is_short else 14
         self.top_bar.width = metrics.form_width
         self.top_bar_balance_spacer.visible = metrics.form_width >= 420
         self.set_chip_text.max_width = self._set_chip_text_max_width(metrics.form_width)
@@ -1141,10 +1175,16 @@ class ReviewSessionControl(RoutableScreenMixin, ft.Column):
         self.centered_stage.width = metrics.form_width
         self.stage_column.width = metrics.form_width
         self.stage_balance.width = metrics.form_width
+        self.stage_balance.padding = ft.Padding.only(
+            bottom=self._stage_balance_bottom(metrics.viewport_height)
+        )
         self.card_stage.width = metrics.form_width
+        self.card_stage.spacing = 10 if is_short else 14
         self.card_container.width = metrics.form_width
+        self.card_container.padding = card_pad
         self.card_container.min_height = metrics.viewport_height * REVIEW_CARD_MIN_HEIGHT_RATIO
         self.card_body.width = inner_width
+        self.card_body.spacing = 8 if is_short else 12
         self.show_answer_button.width = metrics.form_width
         self.rating_row.width = metrics.form_width
         self.summary_container.width = metrics.form_width

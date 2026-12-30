@@ -2,6 +2,7 @@ import flet as ft
 import pandas as pd
 
 from learning_app.data.app_data import (
+    add_new_file,
     create_empty_set,
     get_kind_of_file_and_validate,
     load_set,
@@ -27,6 +28,10 @@ from learning_app.ui.keyboard_shortcuts import (
     push_ctrl_s_action,
 )
 from learning_app.ui.layout_metrics import LayoutMetrics
+from learning_app.ui.layout_tokens import (
+    EDIT_CARD_FIELD_MIN_WIDTH,
+    EDIT_CARD_FIELD_WIDTH_RATIO,
+)
 from learning_app.ui.navigation import go_back, navigate_to, reanchor_edit_on_home
 from learning_app.ui.page_functions import create_alert_dialog
 from learning_app.ui.routable_screen import RoutableScreenMixin
@@ -50,6 +55,7 @@ class EditSetMenu(RoutableScreenMixin, ft.Column):
         self._form_width = width
         self._ctrl_b_registered = False
         self._ctrl_s_registered = False
+        self._leaving = False
 
         self.kind = get_kind_of_file_and_validate(file_name)
 
@@ -82,6 +88,11 @@ class EditSetMenu(RoutableScreenMixin, ft.Column):
         self.buttons_row = ft.Row(
             controls=buttons,
             alignment=ft.MainAxisAlignment.CENTER,
+            run_alignment=ft.MainAxisAlignment.CENTER,
+            spacing=8,
+            run_spacing=8,
+            wrap=True,
+            width=width,
         )
 
         self.lv = ft.ListView(
@@ -111,16 +122,30 @@ class EditSetMenu(RoutableScreenMixin, ft.Column):
             self.buttons_row,
         ]
 
+    @staticmethod
+    def _card_field_width(form_width: float) -> float:
+        # Keeps narrow phones (<= 390px) at EDIT_CARD_FIELD_MIN_WIDTH while
+        # scaling wide cards to EDIT_CARD_FIELD_WIDTH_RATIO (~2/3) with side padding.
+        min_w = float(EDIT_CARD_FIELD_MIN_WIDTH)
+        target = float(form_width) * float(EDIT_CARD_FIELD_WIDTH_RATIO)
+        max_inside_card = max(min_w, float(form_width) - 52.0)
+        return min(max(min_w, target), max_inside_card)
+
     def __populate_cards(self, words):
         self.lv.controls.clear()
         self.lv.edited = False
         self.lv.deleted_indexes = []
+        field_width = self._card_field_width(self._form_width)
 
         for i in range(len(words)):
             if self.kind == "words":
-                self.lv.controls.append(EditCardWords(self.lv, words_row=words.iloc[i]))
+                self.lv.controls.append(
+                    EditCardWords(self.lv, width=field_width, words_row=words.iloc[i])
+                )
             elif self.kind == "definitions":
-                self.lv.controls.append(EditCardDefinitions(self.lv, words_row=words.iloc[i]))
+                self.lv.controls.append(
+                    EditCardDefinitions(self.lv, width=field_width, words_row=words.iloc[i])
+                )
 
         self.lv.controls.append(self.addButton)
 
@@ -132,15 +157,20 @@ class EditSetMenu(RoutableScreenMixin, ft.Column):
         metrics = self.resolve_layout_metrics(metrics)
         self._form_width = metrics.form_width
         self.main_container.width = metrics.form_width
+        self.buttons_row.width = metrics.form_width
+        field_width = self._card_field_width(metrics.form_width)
+        for control in self.lv.controls:
+            if isinstance(control, (EditCardWords, EditCardDefinitions)):
+                control.set_field_width(field_width)
         self.update_if_mounted()
 
     def did_mount(self):
         super().did_mount()
         if not self._ctrl_b_registered:
-            push_ctrl_b_action(self.page, self._on_ctrl_b)
+            push_ctrl_b_action(self.page, self._on_ctrl_b, owner=self)
             self._ctrl_b_registered = True
         if not self._ctrl_s_registered:
-            push_ctrl_s_action(self.page, self._on_ctrl_s)
+            push_ctrl_s_action(self.page, self._on_ctrl_s, owner=self)
             self._ctrl_s_registered = True
 
     def will_unmount(self):
@@ -175,10 +205,11 @@ class EditSetMenu(RoutableScreenMixin, ft.Column):
 
         self.lv.auto_scroll = True
         self.lv.controls.remove(self.addButton)
+        field_width = self._card_field_width(self._form_width)
         if self.kind == "words":
-            self.lv.controls.append(EditCardWords(self.lv))
+            self.lv.controls.append(EditCardWords(self.lv, width=field_width))
         elif self.kind == "definitions":
-            self.lv.controls.append(EditCardDefinitions(self.lv))
+            self.lv.controls.append(EditCardDefinitions(self.lv, width=field_width))
 
         self.lv.controls.append(self.addButton)
         self.update()
@@ -226,6 +257,9 @@ class EditSetMenu(RoutableScreenMixin, ft.Column):
         return True
 
     def on_save_click(self, e):
+        if self._leaving:
+            return
+
         if not self.__validate_for_save(e):
             return
 
@@ -235,6 +269,9 @@ class EditSetMenu(RoutableScreenMixin, ft.Column):
         self.__save_changes(e, leave=False)
 
     def __save_changes(self, e, *, leave=False):
+        if self._leaving:
+            return
+
         def delete_row_at(df, index):
             if index is None:
                 return df
@@ -322,9 +359,9 @@ class EditSetMenu(RoutableScreenMixin, ft.Column):
         existing_data = existing_data.reset_index(drop=True)
 
         first_create_save = self.title is not None
+        save_set(existing_data, self.file_name, prune_tts=True)
         if first_create_save:
-            from learning_app.data.app_data import AppData
-            AppData.create_data_file_words(
+            add_new_file(
                 self.file_name,
                 title=self.title,
                 subtitle=self.subtitle if self.subtitle is not None else "",
@@ -332,16 +369,16 @@ class EditSetMenu(RoutableScreenMixin, ft.Column):
             self.title = None
             self.subtitle = None
 
-        save_set(existing_data, self.file_name, prune_tts=True)
-
         e.page.show_dialog(ft.SnackBar(
             content=ft.Text("Changes saved"),
             bgcolor=ft.Colors.TEAL_600,
         ))
 
         if leave:
+            self._leaving = True
             navigate_to(e.page, HOME_ROUTE)
         elif first_create_save:
+            self.__reload_cards()
             reanchor_edit_on_home(e.page, self.file_name)
         else:
             self.__reload_cards()
@@ -349,6 +386,8 @@ class EditSetMenu(RoutableScreenMixin, ft.Column):
         e.page.update()
 
     def __save_and_leave(self, e):
+        if self._leaving:
+            return
         if not self.__validate_for_save(e):
             return
         self.__save_changes(e, leave=True)

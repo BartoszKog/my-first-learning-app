@@ -247,7 +247,10 @@ class CSVProcessor:
         else:  # data_type == "definitions"
             typical_columns = [col.value for col in WordDefinitions]
 
-        indexes = df[typical_columns].isnull().sum(axis=1) >= (len(typical_columns) - 1)
+        indexes = (
+            df[typical_columns].map(_example_cell_is_empty).sum(axis=1)
+            >= (len(typical_columns) - 1)
+        )
         return indexes.index[indexes].tolist()
 
     @staticmethod
@@ -303,8 +306,8 @@ class CSVProcessor:
 
         file_name = CSVProcessor.__create_appropriate_file_name(file_name)
         df = CSVProcessor.__ensure_checks_column(df, keep_statistics=has_statistics and keep_statistics)
-        add_new_file(file_name, title, subtitle)
         save_set(df, file_name, prune_tts=True)
+        add_new_file(file_name, title, subtitle)
 
     @staticmethod
     def save_set_with_specific_actions(
@@ -386,7 +389,10 @@ class CSVProcessor:
                 # Check which statistics columns actually exist before selecting
                 stat_cols = [col.value for col in StatsColumns if col.value in df.columns]
                 if len(stat_cols) == len(StatsColumns):
-                    statistics_df = df[stat_cols]
+                    selected_stats = list(stat_cols)
+                    if CHECKS_COLUMN in df.columns:
+                        selected_stats.append(CHECKS_COLUMN)
+                    statistics_df = df[selected_stats]
                     df = CSVProcessor.__keep_necessary_columns(df, data_type)
                     df = pd.concat([df, statistics_df], axis=1)
                 else:
@@ -401,8 +407,8 @@ class CSVProcessor:
         df = CSVProcessor.__make_index_from_zero_increasing_by_one(df)
 
         df = CSVProcessor.__ensure_checks_column(df, keep_statistics=has_statistics and keep_statistics)
-        add_new_file(file_name, title, subtitle)
         save_set(df, file_name, prune_tts=True)
+        add_new_file(file_name, title, subtitle)
         return information_after_processing
 
     @staticmethod
@@ -467,8 +473,9 @@ class CSVProcessor:
 
         def check_missing_data(typical_columns, df):
             nonlocal requires_specific_actions
+            empty_mask = df[typical_columns].map(_example_cell_is_empty)
             if data_type == "words":
-                insufficient_non_empty_rows = df[typical_columns].isnull().sum(axis=1) >= (len(typical_columns) - 1)
+                insufficient_non_empty_rows = empty_mask.sum(axis=1) >= (len(typical_columns) - 1)
                 if insufficient_non_empty_rows.all():
                     errors.append(Errors.INSUFFICIENT_NON_EMPTY_VALUES_IN_WORDS.value)
                     return False
@@ -476,7 +483,7 @@ class CSVProcessor:
                     warnings.append(Warnings.INSUFFICIENT_NON_EMPTY_VALUES.value)
                     requires_specific_actions = True
             elif data_type == "definitions":
-                rows_with_empty_values = df[typical_columns].isnull().any(axis=1)
+                rows_with_empty_values = empty_mask.any(axis=1)
                 if rows_with_empty_values.all():
                     errors.append(Errors.EMPTY_VALUES_IN_DEFINITIONS.value)
                     return False
@@ -486,7 +493,7 @@ class CSVProcessor:
             return True
 
         # Check if the file is a CSV
-        if not file_path.endswith(".csv"):
+        if not file_path.lower().endswith(".csv"):
             errors.append(Errors.NOT_A_CSV.value)
             is_valid = False
         else:
@@ -509,8 +516,20 @@ class CSVProcessor:
         # Improved check for if the first column could serve as an index
         if is_valid:
             first_col = df.columns[0]
-            # Check if first column appears to be an index (numeric and unique values)
-            if not pd.api.types.is_numeric_dtype(df[first_col]) or df[first_col].duplicated().any():
+            known_data_columns = (
+                {col.value for col in PartsOfSpeech}
+                | {col.value for col in WordDefinitions}
+                | {col.value for col in StatsColumns}
+                | {CHECKS_COLUMN, EXAMPLE_SENTENCE_COLUMN}
+            )
+            # Check if first column appears to be an index (numeric, non-bool, unique,
+            # and not a known learning-set data column).
+            if (
+                first_col in known_data_columns
+                or pd.api.types.is_bool_dtype(df[first_col])
+                or not pd.api.types.is_numeric_dtype(df[first_col])
+                or df[first_col].duplicated().any()
+            ):
                 warnings.append(Warnings.FIRST_COLUMN_NOT_INDEX.value)
                 requires_specific_actions = True
             else:

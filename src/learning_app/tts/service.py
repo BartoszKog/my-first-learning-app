@@ -84,14 +84,17 @@ class TtsService:
             if cached is not None:
                 return cached
             data = await self.provider.synthesize(normalized, language)
-            return self.cache.put(
-                key,
-                data,
-                text=normalized,
-                language=language,
-                provider=self.provider.name,
-                voice=self.provider.voice,
-            )
+            try:
+                return self.cache.put(
+                    key,
+                    data,
+                    text=normalized,
+                    language=language,
+                    provider=self.provider.name,
+                    voice=self.provider.voice,
+                )
+            except (OSError, ValueError) as error:
+                raise TtsError("Could not cache pronunciation audio.") from error
 
     async def resolve_paths(self, text: str, language: str) -> list[Path]:
         """Return an MP3 path for every slash-separated member of ``text``.

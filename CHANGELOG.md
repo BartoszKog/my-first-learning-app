@@ -51,6 +51,11 @@ body and fails if it is missing.
 
 ### Fixed
 - Strip existing `.csv` and mismatched set suffixes when building internal basenames during CSV import so filenames no longer bake `csv` into the stem, and fall back to a default stem when no alphanumeric characters remain
+- Harden set storage and daily review safety: allocate fresh IDs when duplicate `card_id` rows appear on save, reject saving 0-card learning sets (removing the unused `AppData.create_data_file_words()` helper), enforce the `csv_files/` directory boundary in `FilePathManager.get_csv_path()`, and skip externally deleted cards cleanly when grading or excluding in a daily review session instead of raising `IntegrityError`
+- Fix CSV import and set-editing edge cases: preserve `checks` during repair imports when keeping statistics, accept uppercase `.CSV` extensions, treat whitespace-only cells as empty, stop treating known or boolean first columns as indexes, prevent duplicate cards on rapid double-Save or Save-and-leave after creating a set, and clean up temporary files from bytes-only uploads while keeping the bottom menu button enabled if unmounted during file picking
+- Fix navigation, shortcut, and search synchronization: close open learning visits when navigating back via in-app Back, scope screen keyboard shortcuts to the active view so hidden views underneath cannot intercept them, and keep in-place search synchronized (closing it automatically when no sets remain) when sets are modified or deleted during search
+- Improve TTS reliability: retain `/`-separated phrases from filled example sentences during TTS cache garbage collection, cancel active speech and ignore stale completions when advancing or unmounting a definitions learn session, and wrap audio playback and cache-write failures as `TtsError`
+- Polish mobile and desktop layouts: wrap `EditSetMenu` action buttons within `form_width` on narrow phones and scale `EditCard` text fields responsively on wide screens, stack `MaturityDonutChart` legend below the donut on narrow cards with uniform compact `Consistency` metric tile heights, and tighten `ReviewSessionControl` spacing, bottom balance padding, and long-definition font size on very short screens so **Show answer** stays above the fold
 
 ## [1.0.8] - 2026-11-05
 

@@ -141,7 +141,12 @@ def save_set_frame(data: pd.DataFrame, file_name: str) -> None:
     new id. A missing ``checks`` value on an existing card keeps the stored
     count. A new card without ``checks`` starts at 0. Metadata and overrides
     already stored on the set are left as they are.
+
+    Raises:
+        ValueError: ``data`` contains no cards.
     """
+    if data.empty:
+        raise ValueError("Cannot save a learning set with no cards.")
     ensure_db()
     basename = _basename(file_name)
     kind = _kind_from_name(basename)
@@ -596,13 +601,17 @@ def _replace_cards(session: Session, set_id: str, data: pd.DataFrame, kind: str)
         for card in session.exec(select(Card).where(Card.set_id == set_id)).all()
     }
     kept_ids: list[str] = []
+    seen_ids: set[str] = set()
     ordered_rows: list[tuple[str, pd.Series, Card | None]] = []
     has_id_column = CARD_ID_COLUMN in data.columns
     for _, row in data.iterrows():
         card_id = _existing_card_id(row) if has_id_column else None
+        if card_id and card_id in seen_ids:
+            card_id = None
         previous = existing.get(card_id) if card_id else None
         if previous is None:
             card_id = new_id()
+        seen_ids.add(card_id)
         kept_ids.append(card_id)
         ordered_rows.append((card_id, row, previous))
 

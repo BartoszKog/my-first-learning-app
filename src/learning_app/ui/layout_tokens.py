@@ -53,3 +53,8 @@ LEARN_DEFINITION_CHECK_BUTTON_SCALE = 1.3
 
 # Minimum height of the SRS review flashcard as a fraction of viewport height.
 REVIEW_CARD_MIN_HEIGHT_RATIO = 0.3
+
+# EditCard text field sizing: keep narrow phones at EDIT_CARD_FIELD_MIN_WIDTH
+# and scale wide cards to EDIT_CARD_FIELD_WIDTH_RATIO (~2/3) of form_width.
+EDIT_CARD_FIELD_MIN_WIDTH = 250
+EDIT_CARD_FIELD_WIDTH_RATIO = 2 / 3

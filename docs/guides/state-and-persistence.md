@@ -97,10 +97,11 @@ see [Import and export](import-export.md).
 
 TTS uses one `TtsService` for the whole session. The `Audio` player is
 created on first `speak` (never with an empty `src`) and reused. A newer
-`speak` takes over the slash-separated playlist; the current clip is not
-paused or stopped. Repeating the same cached file skips remounting and the
-load wait so the speaker button can replay immediately. Do not add `Audio`
-controls to tiles or learn screens.
+`speak` takes over the slash-separated playlist, while `AppSession.cancel_speech()`
+cancels in-flight playback on card advance or screen unmount. Repeating the
+same cached file skips remounting and the load wait so the speaker button can
+replay immediately. Player and cache-write failures surface as `TtsError`. Do
+not add `Audio` controls to tiles or learn screens.
 
 ### Temporary navigation lock
 

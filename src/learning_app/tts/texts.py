@@ -73,7 +73,6 @@ def collect_speakable_texts() -> set[tuple[str, str]]:
                 for phrase in speakable_phrases(str(value)):
                     texts.add((phrase, language))
             example = filled_sentence(getattr(card, "example_sentence", "") or "")
-            normalized = normalize_text(example)
-            if normalized:
-                texts.add((normalized, language))
+            for phrase in speakable_phrases(example):
+                texts.add((phrase, language))
     return texts

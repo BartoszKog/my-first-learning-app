@@ -30,7 +30,9 @@ flowchart TD
 `FilePicker` (`csv_file_selector` on the screen) using `with_data=True` so the
 file contents are available even when `path` is `None`. In that case the
 control materializes `file.bytes` into a temporary file before calling
-`validate_file`. It then shows warnings or errors with `create_alert_dialog`
+`validate_file` and deletes that temporary file automatically on invalid
+validation, replacement pick, Cancel, successful save, unexpected validation
+errors, or screen unmount. It then shows warnings or errors with `create_alert_dialog`
 from `ui/page_functions.py` (title + message, optional second action button for
 Yes/No flows such as keep-progress). On success it stores validation flags on
 the control and lets the user confirm title and subtitle before save. There is
@@ -53,7 +55,8 @@ result = CSVProcessor.validate_file(file_path, original_name=picked_file_name)
 
 Pass `original_name` (picker display name / basename) when the path may be a
 temporary file (web/mobile). Suffix checks and `name_suggestion` use that
-name, not the temp path.
+name, not the temp path. Extension checks are case-insensitive (`.csv` and
+`.CSV` are both accepted).
 
 `validate_file` returns a dict:
 
@@ -71,11 +74,14 @@ name, not the temp path.
 
 - **Errors** block import (`is_valid` becomes `False`): not a CSV, load
   failure, missing required content columns, too many rows (`MAX_ROWS`),
-  empty content that cannot form a set, and similar hard failures.
+  empty or whitespace-only content that cannot form a set, and similar hard
+  failures.
 - **Warnings** allow import to continue but set
-  `requires_specific_actions`: bad index column, unexpected extra columns,
-  broken or inconsistent statistics, sparse rows that should be dropped on
-  save, and related issues.
+  `requires_specific_actions`: bad index column (a leading column is treated
+  as an index only when it is numeric, non-boolean, unique, and not a known
+  learning-set data column), unexpected extra columns, broken or inconsistent
+  statistics, sparse rows (including whitespace-only cells) that should be
+  dropped on save, and related issues.
 - Missing `_words.csv` / `_definitions.csv` on the original name also sets
   `requires_specific_actions` so save can allocate a correct basename, but
   that is not surfaced as a user-facing warning.
@@ -103,10 +109,12 @@ Both helpers:
    `data/demo_sets.py` (also used when creating a set). Stored sets and
    **reserved demo basenames** count as taken, so import/create cannot claim
    a demo slot.
-5. Call `add_new_file` and `save_set`, which write the database. When
-   statistics are kept and the file has a `checks` column, that count is
-   kept. When statistics are kept and the column is absent, `checks` is
-   copied from `correct_answers`. Otherwise `checks` is 0.
+5. Call `save_set` and then `add_new_file`, which write the cards before
+   registering metadata so a rejected empty save cannot leave an orphan set in
+   SQLite. When statistics are kept and the file has a `checks` column, that
+   count is kept on both the normal and repair paths. When statistics are kept
+   and the column is absent, `checks` is copied from `correct_answers`.
+   Otherwise `checks` is 0.
 
 ```python
 CSVProcessor.save_set_with_no_specific_actions(

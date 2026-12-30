@@ -82,6 +82,11 @@ class EditSetMenu(RoutableScreenMixin, ft.Column):
         self.buttons_row = ft.Row(
             controls=buttons,
             alignment=ft.MainAxisAlignment.CENTER,
+            run_alignment=ft.MainAxisAlignment.CENTER,
+            spacing=8,
+            run_spacing=8,
+            wrap=True,
+            width=width,
         )
 
         self.lv = ft.ListView(
@@ -132,6 +137,7 @@ class EditSetMenu(RoutableScreenMixin, ft.Column):
         metrics = self.resolve_layout_metrics(metrics)
         self._form_width = metrics.form_width
         self.main_container.width = metrics.form_width
+        self.buttons_row.width = metrics.form_width
         self.update_if_mounted()
 
     def did_mount(self):

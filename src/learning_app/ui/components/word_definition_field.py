@@ -92,6 +92,7 @@ class WordDefinitionField(BaseWordField):
         )
         self._speak_unlocked = False
         self._ctrl_s_registered = False
+        self._tts_generation = 0
         self.check_row = ft.Row(
             controls=[self._speak_balance, self.checkButton, self.speakButton],
             alignment=ft.MainAxisAlignment.CENTER,
@@ -167,6 +168,7 @@ class WordDefinitionField(BaseWordField):
         return "wrong"
 
     def set_next_word(self):
+        self._invalidate_tts()
         if self.words.it_is_not_last_index_of_group():
             self.words.draw_new_row()
             self.definitionLabel.value = self.words.get_current_row()[WordDefinitions.DEFINITION.value]
@@ -256,6 +258,14 @@ class WordDefinitionField(BaseWordField):
             if page is not None:
                 page.run_task(self._speak_current_word, False)
 
+    def will_unmount(self):
+        self._invalidate_tts()
+        super().will_unmount()
+
+    def _invalidate_tts(self) -> None:
+        self._tts_generation += 1
+        AppSession.cancel_speech()
+
     def _set_speak_unlocked(self, unlocked: bool) -> None:
         self._speak_unlocked = unlocked
         self.speakButton.disabled = not unlocked
@@ -271,6 +281,8 @@ class WordDefinitionField(BaseWordField):
         if word is None or str(word).strip() in ("", "nan"):
             return
 
+        self._tts_generation += 1
+        expected_gen = self._tts_generation
         self.speakButton.disabled = True
         if control_is_on_page(self):
             self.update()
@@ -280,15 +292,16 @@ class WordDefinitionField(BaseWordField):
                 effective_set_settings(self.file_name).language,
             )
         except TtsNetworkError:
-            if notify_errors:
+            if notify_errors and expected_gen == self._tts_generation:
                 self._show_tts_error("Could not play pronunciation. Check your internet connection.")
         except TtsError:
-            if notify_errors:
+            if notify_errors and expected_gen == self._tts_generation:
                 self._show_tts_error("Could not play pronunciation.")
         finally:
-            self.speakButton.disabled = not self._speak_unlocked
-            if control_is_on_page(self):
-                self.update()
+            if expected_gen == self._tts_generation:
+                self.speakButton.disabled = not self._speak_unlocked
+                if control_is_on_page(self):
+                    self.update()
 
     def _show_tts_error(self, message: str) -> None:
         page = self._get_page()

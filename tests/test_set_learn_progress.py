@@ -4,7 +4,11 @@ from pathlib import Path
 
 import pandas as pd
 
-from learning_app.data.app_data import create_empty_set, get_set_learn_progress, save_set
+from learning_app.data.app_data import (
+    create_empty_set,
+    get_set_learn_progress,
+    save_set,
+)
 from learning_app.data.constants import PartsOfSpeech, StatsColumns, WordDefinitions
 
 

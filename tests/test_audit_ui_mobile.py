@@ -71,9 +71,12 @@ def test_maturity_donut_chart_stacks_legend_below_donut_on_narrow_widths():
     assert isinstance(wrapper.content, ft.Column), (
         "Expected stacked Column layout on narrow width to avoid mid-word breaks"
     )
+    assert wrapper.content.controls[1].width == MaturityDonutChart._MAX_STACKED_LEGEND_WIDTH
 
     chart.set_width(271)
-    assert isinstance(chart._body.content.controls[0].content, ft.Column)
+    stacked_360 = chart._body.content.controls[0].content
+    assert isinstance(stacked_360, ft.Column)
+    assert stacked_360.controls[1].width == MaturityDonutChart._MAX_STACKED_LEGEND_WIDTH
 
     # Standard 390px phone (inner ~296px) and desktop stay side-by-side Row
     chart.set_width(296)

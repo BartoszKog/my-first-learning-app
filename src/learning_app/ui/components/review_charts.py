@@ -643,6 +643,7 @@ class MaturityDonutChart(ft.Column):
     _STROKE_WIDTH = 16.0
     _MAX_CONTENT_WIDTH = 340.0
     _STACK_WIDTH_THRESHOLD = 280.0
+    _MAX_STACKED_LEGEND_WIDTH = 196.0
 
     def __init__(self, maturity: CardMaturityStats | None = None, *, width: float = 312):
         super().__init__()
@@ -781,10 +782,16 @@ class MaturityDonutChart(ft.Column):
 
         content_width = min(self._chart_width, self._MAX_CONTENT_WIDTH)
         if self._chart_width < self._STACK_WIDTH_THRESHOLD:
+            stacked_legend_width = min(content_width, self._MAX_STACKED_LEGEND_WIDTH)
             chart_layout: ft.Control = ft.Column(
                 [
                     donut,
-                    ft.Column(legend_rows, spacing=6, tight=True, width=content_width),
+                    ft.Column(
+                        legend_rows,
+                        spacing=6,
+                        tight=True,
+                        width=stacked_legend_width,
+                    ),
                 ],
                 spacing=12,
                 tight=True,

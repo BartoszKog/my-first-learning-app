@@ -1,5 +1,6 @@
 """Regression tests for data-layer storage and path-boundary bugs."""
 
+import os
 from pathlib import Path
 
 import pandas as pd
@@ -47,4 +48,22 @@ def test_save_set_frame_with_duplicate_card_ids_preserves_all_rows(tmp_path, mon
     assert after.loc[1, CARD_ID_COLUMN] != existing_id
     assert list(after.index) == [0, 1]
     assert int(after.loc[0, StatsColumns.CORRECT_ANSWERS.value]) == 0
+
+
+def test_get_csv_path_rejects_sibling_prefix_and_parent_traversal(tmp_path, monkeypatch):
+    """Paths merely sharing a string prefix or traversing via '..' must stay in csv_files."""
+    _setup_temp_storage(tmp_path, monkeypatch)
+    csv_dir = Path(FilePathManager.get_csv_dir())
+
+    sibling_path = str(csv_dir.parent / "csv_files_backup" / "Set_words.csv")
+    resolved_sibling = FilePathManager.get_csv_path(sibling_path)
+    assert Path(resolved_sibling).resolve() == (csv_dir / "Set_words.csv").resolve()
+
+    traversal_path = os.path.join(str(csv_dir), "..", "learning.sqlite")
+    resolved_traversal = FilePathManager.get_csv_path(traversal_path)
+    assert Path(resolved_traversal).resolve() == (csv_dir / "learning.sqlite").resolve()
+
+    valid_in_dir = str(csv_dir / "AlreadyHere_words.csv")
+    assert Path(FilePathManager.get_csv_path(valid_in_dir)).resolve() == Path(valid_in_dir).resolve()
+
 

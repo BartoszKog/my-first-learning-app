@@ -52,8 +52,14 @@ class FilePathManager:
             Absolute path to use for load or save.
         """
         cls.initialize()
-        if cls._data_dir and os.path.dirname(file_name) and cls._csv_dir in file_name:
-            return file_name
+        if cls._data_dir and os.path.dirname(file_name):
+            csv_dir = os.path.abspath(cls._csv_dir)
+            candidate = os.path.abspath(file_name)
+            try:
+                if os.path.commonpath([csv_dir, candidate]) == csv_dir and candidate != csv_dir:
+                    return candidate
+            except ValueError:
+                pass
         return os.path.join(cls._csv_dir, os.path.basename(file_name))
 
     @classmethod

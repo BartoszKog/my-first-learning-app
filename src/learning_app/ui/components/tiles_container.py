@@ -238,6 +238,25 @@ class TilesContainer(ft.Container):
             AppSession.get_page(),
             show_alerts=show_alerts,
         )
+        if self.searching:
+            if not self.files_and_titles:
+                from learning_app.ui.inplace_search import close_inplace_search
+
+                page = self.page if control_is_on_page(self) else AppSession.get_page()
+                if page is not None and close_inplace_search(page):
+                    return
+                self.turn_off_searching_mode()
+                return
+            if self.last_pattern:
+                self.indicate_patterns_and_scroll_to_first(self.last_pattern)
+            else:
+                self.__reload_tiles()
+                self.tiles_with_patterns = self.__tile_controls().copy()
+                self.index_of_focused_tile = 0
+                self.index_of_all_tiles = max(len(self.list_view.controls) - 1, 0)
+            if control_is_on_page(self):
+                self.update()
+            return
         self.__reload_tiles()
         if control_is_on_page(self):
             self.update()
@@ -395,7 +414,7 @@ class TilesContainer(ft.Container):
         await self.list_view.scroll_to(offset=offset)
 
     def __schedule_scroll_to_offset(self, offset):
-        page = self.page or AppSession.get_page()
+        page = self.page if control_is_on_page(self) else AppSession.get_page()
         if hasattr(page, "run_task"):
             page.run_task(self.__scroll_to_offset, offset)
         else:

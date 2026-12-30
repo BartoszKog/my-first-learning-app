@@ -57,14 +57,34 @@ This application was designed with effective vocabulary and definition learning 
 ## 📱 Application Interface
 
 <table>
-    <tr>
-        <td><img src="screens/screen1.png" alt="Screenshot 1" width="300"></td>
-        <td><img src="screens/screen2.png" alt="Screenshot 2" width="300"></td>
-    </tr>
-    <tr>
-        <td><img src="screens/screen3.png" alt="Screenshot 3" width="300"></td>
-        <td><img src="screens/screen4.png" alt="Screenshot 4" width="300"></td>
-    </tr>
+  <tr>
+    <td align="center">
+      <img src="screens/home.png" alt="Home screen with pinned Daily review card and study sets" width="260"><br>
+      <sub><b>Home &amp; Daily Review</b></sub>
+    </td>
+    <td align="center">
+      <img src="screens/set_overview.png" alt="Study set overview with progress bar, filters, and color-coded cards" width="260"><br>
+      <sub><b>Set Overview</b></sub>
+    </td>
+    <td align="center">
+      <img src="screens/learn_session.png" alt="Active learning session with definition prompt and example sentence hint" width="260"><br>
+      <sub><b>Learning Session</b></sub>
+    </td>
+  </tr>
+  <tr>
+    <td align="center">
+      <img src="screens/review_hub.png" alt="Daily reviews hub with queue summary and 7-day activity chart" width="260"><br>
+      <sub><b>Daily Reviews Hub</b></sub>
+    </td>
+    <td align="center">
+      <img src="screens/review_flashcard.png" alt="Revealed SM-2 flashcard with example sentence and Again, Hard, Good, Easy ratings" width="260"><br>
+      <sub><b>SM-2 Flashcard Review</b></sub>
+    </td>
+    <td align="center">
+      <img src="screens/review_stats.png" alt="Review statistics with consistency heatmap, card maturity donut, and 30-day retention" width="260"><br>
+      <sub><b>SRS Statistics &amp; Charts</b></sub>
+    </td>
+  </tr>
 </table>
 
 ## 🧠 Learning Algorithm

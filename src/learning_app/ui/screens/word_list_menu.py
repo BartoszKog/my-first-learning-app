@@ -475,7 +475,7 @@ class WordListMenu(ft.Column):
             )
 
         self.filter_chips_row = ft.Container(
-            width=width + 30,
+            width=width,
             height=48,
             content=ft.ListView(
                 controls=[self.dict_filter_chips[key] for key in FILTER_CHIP_KEYS],
@@ -552,8 +552,8 @@ class WordListMenu(ft.Column):
 
         self.container = ft.Container(
             content=self.lv,
-            padding=10,
-            width=width + 30,
+            padding=ft.Padding.symmetric(vertical=10, horizontal=0),
+            width=width,
             expand=True,
         )
 
@@ -718,9 +718,8 @@ class WordListMenu(ft.Column):
         if metrics is None:
             metrics = LayoutMetricsStore.refresh(self.page)
         self._content_width = metrics.form_width
-        list_width = metrics.form_width + 30
-        self.container.width = list_width
-        self.filter_chips_row.width = list_width
+        self.container.width = metrics.form_width
+        self.filter_chips_row.width = metrics.form_width
         self.mastery_bar.set_width(metrics.form_width)
         self._sync_action_bar(metrics.form_width)
         if control_is_on_page(self):

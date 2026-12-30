@@ -87,19 +87,31 @@ def test_stats_routes_registered_in_drawer_and_deep_stack():
 def test_mastery_bar_legend_uses_single_row_on_wide_and_balanced_3_plus_2_on_narrow():
     mastery = SetMasteryCounts(known=14, one_step_left=6, learning=2, retry=3, to_learn=5)
 
-    wide_bar = SetMasteryBar(mastery, width=640)
+    wide_bar = SetMasteryBar(mastery, width=686)
     assert len(wide_bar.legend_rows) == 1
     assert len(wide_bar.legend_rows[0].controls) == 5
+    assert wide_bar.legend_font_size == 14.0
+    assert wide_bar._body.border is not None
+    assert wide_bar._body.border.top.color == ft.Colors.OUTLINE_VARIANT
+    assert wide_bar._body.border_radius == 5
 
-    # Narrow phone width must split 3 + 2, never 4 + 1.
+    # Standard phone width (~360px viewport -> form_width ~299px) keeps card-sized 14px in 3 + 2.
+    standard_phone_bar = SetMasteryBar(mastery, width=299)
+    assert len(standard_phone_bar.legend_rows) == 2
+    assert [len(r.controls) for r in standard_phone_bar.legend_rows] == [3, 2]
+    assert standard_phone_bar.legend_font_size == 14.0
+
+    # Very narrow phone width (~320px viewport -> form_width ~265px) steps down cleanly in 3 + 2.
     narrow_bar = SetMasteryBar(mastery, width=265)
     assert len(narrow_bar.legend_rows) == 2
     assert [len(r.controls) for r in narrow_bar.legend_rows] == [3, 2]
+    assert narrow_bar.legend_font_size < 14.0
 
     # Resizing live transitions cleanly between 2-row and 1-row layouts.
-    narrow_bar.set_width(640)
+    narrow_bar.set_width(686)
     assert len(narrow_bar.legend_rows) == 1
     assert len(narrow_bar.legend_rows[0].controls) == 5
+    assert narrow_bar.legend_font_size == 14.0
 
 
 def test_learning_charts_render_and_resize_across_narrow_and_wide():

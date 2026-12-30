@@ -98,14 +98,50 @@ def make_dot_chip(
     )
 
 
+def _sized_legend_item(
+    color: str,
+    label: str,
+    *,
+    font_size: float,
+    swatch_size: float,
+    gap: float,
+    muted_color: str,
+) -> ft.Row:
+    swatch = ft.Container(
+        width=swatch_size,
+        height=swatch_size,
+        border_radius=max(2, round(swatch_size * 0.25)),
+        bgcolor=color,
+    )
+    return ft.Row(
+        [
+            swatch,
+            ft.Text(
+                label,
+                size=font_size,
+                color=muted_color,
+                max_lines=1,
+                no_wrap=True,
+            ),
+        ],
+        spacing=gap,
+        tight=True,
+        vertical_alignment=ft.CrossAxisAlignment.CENTER,
+    )
+
+
 class SetMasteryBar(ft.Column):
-    """Compact 5-state mastery bar with a balanced 1-row (5) or 2-row (3+2) legend."""
+    """Bordered 5-state mastery card with card-sized (14px) balanced 1-row (5) or 2-row (3+2) legend."""
 
     _BAR_HEIGHT = 10.0
-    _LEGEND_SWATCH_PX = 9.0
-    _LEGEND_GAP_PX = 4.0
-    _LEGEND_CHAR_PX = 6.5
-    _LEGEND_ITEM_SPACING = 10.0
+    _CARD_PADDING_H = 10.0
+    _CARD_PADDING_V = 10.0
+    # (font_size, swatch_size, gap, est_char_px, single_row_spacing, two_row_spacing)
+    _LEGEND_TIERS: tuple[tuple[float, float, float, float, float, float], ...] = (
+        (14.0, 11.0, 5.0, 7.4, 14.0, 8.0),
+        (12.0, 10.0, 4.0, 6.5, 10.0, 8.0),
+        (11.0, 9.0, 4.0, 5.9, 10.0, 6.0),
+    )
 
     def __init__(
         self,
@@ -116,10 +152,11 @@ class SetMasteryBar(ft.Column):
         super().__init__()
         self._mastery = mastery or SetMasteryCounts()
         self._chart_width = max(140.0, float(width))
-        self.spacing = 6
+        self.spacing = 0
         self.tight = True
         self.width = self._chart_width
         self.legend_rows: list[ft.Row] = []
+        self.legend_font_size: float = 14.0
         self._body = ft.Container(width=self._chart_width)
         self.controls = [self._body]
         self._rebuild()
@@ -139,73 +176,153 @@ class SetMasteryBar(ft.Column):
         self._rebuild()
         _safe_update(self)
 
-    @classmethod
-    def _estimate_item_width(cls, label: str) -> float:
-        return cls._LEGEND_SWATCH_PX + cls._LEGEND_GAP_PX + len(label) * cls._LEGEND_CHAR_PX
+    @staticmethod
+    def _estimate_item_width(label: str, swatch: float, gap: float, char_px: float) -> float:
+        return swatch + gap + len(label) * char_px
 
     @classmethod
-    def _estimate_row_width(cls, labels: list[str], spacing: float) -> float:
+    def _estimate_row_width(
+        cls,
+        labels: list[str],
+        *,
+        swatch: float,
+        gap: float,
+        char_px: float,
+        spacing: float,
+    ) -> float:
         if not labels:
             return 0.0
         return (
-            sum(cls._estimate_item_width(lbl) for lbl in labels)
+            sum(cls._estimate_item_width(lbl, swatch, gap, char_px) for lbl in labels)
             + spacing * max(0, len(labels) - 1)
         )
 
     def _build_balanced_legend(
         self,
         specs: list[tuple[str, str]],
-    ) -> tuple[ft.Control, list[ft.Row]]:
-        """Render all 5 legend items on 1 line if they fit, else balanced 3 + 2 rows."""
+        inner_width: float,
+        muted_color: str,
+    ) -> tuple[ft.Control, list[ft.Row], float]:
+        """Render legend at 14px (matching card text) when space allows; 1 row (5) or balanced 3 + 2."""
         labels = [label for _, label in specs]
-        single_spacing = self._LEGEND_ITEM_SPACING
-        if self._estimate_row_width(labels, single_spacing) <= self._chart_width:
+        split_at = (len(specs) + 1) // 2
+
+        # 1. Prefer 1 single row at 14px (wide screens / desktop).
+        f14, sw14, gap14, ch14, sp1_14, _sp2_14 = self._LEGEND_TIERS[0]
+        if (
+            self._estimate_row_width(
+                labels, swatch=sw14, gap=gap14, char_px=ch14, spacing=sp1_14
+            )
+            <= inner_width
+        ):
             row = ft.Row(
-                controls=[_legend_item(color, label) for color, label in specs],
-                spacing=single_spacing,
+                controls=[
+                    _sized_legend_item(
+                        color,
+                        label,
+                        font_size=f14,
+                        swatch_size=sw14,
+                        gap=gap14,
+                        muted_color=muted_color,
+                    )
+                    for color, label in specs
+                ],
+                spacing=sp1_14,
                 alignment=ft.MainAxisAlignment.CENTER,
                 vertical_alignment=ft.CrossAxisAlignment.CENTER,
-                width=self._chart_width,
+                width=inner_width,
             )
-            return row, [row]
+            return row, [row], f14
 
-        # Balanced 2-row split: 3 items on row 1, 2 items on row 2 (never 4 + 1).
-        split_at = (len(specs) + 1) // 2
-        row_spacing = 8.0 if self._chart_width < 300 else single_spacing
+        # 2. Otherwise pick the largest tier (14px -> 12px -> 11px) that fits balanced 3 + 2 rows.
+        chosen = self._LEGEND_TIERS[-1]
+        for tier in self._LEGEND_TIERS:
+            _fs, sw, gap, ch, _sp1, sp2 = tier
+            top_w = self._estimate_row_width(
+                labels[:split_at], swatch=sw, gap=gap, char_px=ch, spacing=sp2
+            )
+            bot_w = self._estimate_row_width(
+                labels[split_at:], swatch=sw, gap=gap, char_px=ch, spacing=sp2
+            )
+            if max(top_w, bot_w) <= inner_width:
+                chosen = tier
+                break
+
+        font_size, swatch_size, gap, _ch, _sp1, row_spacing = chosen
         top_row = ft.Row(
-            controls=[_legend_item(color, label) for color, label in specs[:split_at]],
+            controls=[
+                _sized_legend_item(
+                    color,
+                    label,
+                    font_size=font_size,
+                    swatch_size=swatch_size,
+                    gap=gap,
+                    muted_color=muted_color,
+                )
+                for color, label in specs[:split_at]
+            ],
             spacing=row_spacing,
             alignment=ft.MainAxisAlignment.CENTER,
             vertical_alignment=ft.CrossAxisAlignment.CENTER,
-            width=self._chart_width,
+            width=inner_width,
         )
         bottom_row = ft.Row(
-            controls=[_legend_item(color, label) for color, label in specs[split_at:]],
+            controls=[
+                _sized_legend_item(
+                    color,
+                    label,
+                    font_size=font_size,
+                    swatch_size=swatch_size,
+                    gap=gap,
+                    muted_color=muted_color,
+                )
+                for color, label in specs[split_at:]
+            ],
             spacing=row_spacing,
             alignment=ft.MainAxisAlignment.CENTER,
             vertical_alignment=ft.CrossAxisAlignment.CENTER,
-            width=self._chart_width,
+            width=inner_width,
         )
         column = ft.Column(
             controls=[top_row, bottom_row],
             spacing=4,
             tight=True,
             horizontal_alignment=ft.CrossAxisAlignment.CENTER,
-            width=self._chart_width,
+            width=inner_width,
         )
-        return column, [top_row, bottom_row]
+        return column, [top_row, bottom_row], font_size
 
     def _rebuild(self) -> None:
         colors = learning_palette()
         m = self._mastery
         total = m.total
         pct_known = round(m.known_ratio * 100) if total > 0 else 0
+        border_width = 1.5 if AppTheme.is_dark_mode() else 3.0
+        inner_width = max(
+            100.0,
+            self._chart_width - 2.0 * self._CARD_PADDING_H - 2.0 * border_width,
+        )
 
+        legend_specs = [
+            (colors["known"], f"Known {m.known}"),
+            (colors["one_step"], f"1 step {m.one_step_left}"),
+            (colors["learning"], f"Learning {m.learning}"),
+            (colors["retry"], f"Retry {m.retry}"),
+            (colors["to_learn"], f"To learn {m.to_learn}"),
+        ]
+        legend_control, self.legend_rows, resolved_font_size = self._build_balanced_legend(
+            legend_specs,
+            inner_width,
+            colors["muted"],
+        )
+        self.legend_font_size = resolved_font_size
+
+        header_size = 14 if resolved_font_size >= 14 else 13
         header = ft.Row(
             controls=[
                 ft.Text(
                     f"Mastery: {m.known} / {total} Known",
-                    size=13,
+                    size=header_size,
                     weight=ft.FontWeight.W_600,
                     max_lines=1,
                     overflow=ft.TextOverflow.ELLIPSIS,
@@ -213,7 +330,7 @@ class SetMasteryBar(ft.Column):
                 ),
                 ft.Text(
                     f"{pct_known}%",
-                    size=13,
+                    size=header_size,
                     weight=ft.FontWeight.BOLD,
                     color=colors["known"] if m.known > 0 else colors["muted"],
                     max_lines=1,
@@ -222,7 +339,7 @@ class SetMasteryBar(ft.Column):
             ],
             alignment=ft.MainAxisAlignment.SPACE_BETWEEN,
             vertical_alignment=ft.CrossAxisAlignment.CENTER,
-            width=self._chart_width,
+            width=inner_width,
         )
 
         bar_specs = (
@@ -248,7 +365,7 @@ class SetMasteryBar(ft.Column):
                 )
             bar_control: ft.Control = ft.Container(
                 content=ft.Row(segments, spacing=1),
-                width=self._chart_width,
+                width=inner_width,
                 height=self._BAR_HEIGHT,
                 border_radius=5,
                 bgcolor=colors["to_learn_track"],
@@ -256,26 +373,23 @@ class SetMasteryBar(ft.Column):
             )
         else:
             bar_control = ft.Container(
-                width=self._chart_width,
+                width=inner_width,
                 height=self._BAR_HEIGHT,
                 bgcolor=colors["empty_bar"],
                 border_radius=5,
             )
 
-        legend_specs = [
-            (colors["known"], f"Known {m.known}"),
-            (colors["one_step"], f"1 step {m.one_step_left}"),
-            (colors["learning"], f"Learning {m.learning}"),
-            (colors["retry"], f"Retry {m.retry}"),
-            (colors["to_learn"], f"To learn {m.to_learn}"),
-        ]
-        legend_control, self.legend_rows = self._build_balanced_legend(legend_specs)
-
+        self._body.padding = ft.Padding.symmetric(
+            horizontal=self._CARD_PADDING_H,
+            vertical=self._CARD_PADDING_V,
+        )
+        self._body.border = ft.Border.all(border_width, ft.Colors.OUTLINE_VARIANT)
+        self._body.border_radius = 5
         self._body.content = ft.Column(
             controls=[header, bar_control, legend_control],
-            spacing=6,
+            spacing=8,
             tight=True,
-            width=self._chart_width,
+            width=inner_width,
         )
 
 

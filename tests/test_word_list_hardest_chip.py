@@ -111,10 +111,11 @@ def test_hardest_chip_is_positioned_after_previous_session():
         "To learn (1)",
         "Known (0)",
     ]
-    assert COLORS_CHECKS["Hardest"] == ft.Colors.PURPLE_ACCENT_200
+    assert COLORS_CHECKS["Hardest"] == ft.Colors.RED_400
     hardest_chip = menu.dict_filter_chips["Hardest"]
     assert hardest_chip.show_checkmark is False
     assert isinstance(hardest_chip.leading, ft.Container)
+    assert hardest_chip.leading.bgcolor in {ft.Colors.RED_400, ft.Colors.RED_600}
 
 
 def test_hardest_ranks_by_mistakes_then_lower_accuracy_and_includes_known():

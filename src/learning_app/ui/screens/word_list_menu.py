@@ -97,7 +97,7 @@ FILTER_CHIP_KEYS: tuple[str, ...] = (
 COLORS_CHECKS = {
     "All": ft.Colors.TEAL_300,
     "Previous session": ft.Colors.AMBER_400,
-    _HARDEST_LABEL: ft.Colors.PURPLE_ACCENT_200,
+    _HARDEST_LABEL: ft.Colors.RED_400,
     STATE_RETRY: RETRY_COLOR_DARK,
     STATE_LEARNING: ft.Colors.ORANGE_400,
     STATE_TO_LEARN: ft.Colors.BLUE_GREY_400,
@@ -114,7 +114,7 @@ def _chip_dot_color(key: str) -> str:
     if key == "Previous session":
         return ft.Colors.AMBER_400 if dark else ft.Colors.AMBER_700
     if key == _HARDEST_LABEL:
-        return ft.Colors.PURPLE_ACCENT_200 if dark else ft.Colors.PURPLE_600
+        return ft.Colors.RED_400 if dark else ft.Colors.RED_600
     return COLORS_CHECKS.get(key, ft.Colors.BLUE_GREY_400)
 
 _LABEL_COLOR = ft.Colors.BLUE_GREY_500

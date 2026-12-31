@@ -7,7 +7,7 @@ from learning_app.ui.app_drawer import AppDrawer
 from learning_app.ui.app_session import AppSession
 from learning_app.ui.app_theme import AppTheme
 from learning_app.ui.keyboard_shortcuts import install_keyboard_shortcuts
-from learning_app.ui.layout_metrics import LayoutMetricsStore
+from learning_app.ui.layout_metrics import LayoutMetricsStore, is_mobile_platform
 from learning_app.ui.learn_preferences import LearnPreferences
 from learning_app.ui.navigation import go_search, push_view
 from learning_app.ui.page_functions import set_theme_from_bgcolor
@@ -34,6 +34,24 @@ colors = {
 }
 
 
+def build_app_theme(page: ft.Page | None) -> ft.Theme:
+    """Build the Material 3 theme, hiding scrollbars on Android and iOS."""
+    if is_mobile_platform(page):
+        return ft.Theme(
+            color_scheme_seed=ft.Colors.TEAL,
+            scrollbar_theme=ft.ScrollbarTheme(
+                thumb_visibility=False,
+                track_visibility=False,
+                thickness=0,
+                thumb_color=ft.Colors.TRANSPARENT,
+                track_color=ft.Colors.TRANSPARENT,
+                track_border_color=ft.Colors.TRANSPARENT,
+                interactive=False,
+            ),
+        )
+    return ft.Theme(color_scheme_seed=ft.Colors.TEAL)
+
+
 async def main(page: ft.Page):
     # Initialize storage, then copy any csv_files that are not in the database yet.
     FilePathManager.initialize()
@@ -49,8 +67,8 @@ async def main(page: ft.Page):
     page.vertical_alignment = ft.MainAxisAlignment.CENTER
 
     page.title = "Leaning App"
-    page.theme = ft.Theme(color_scheme_seed=ft.Colors.TEAL)
-    page.dark_theme = ft.Theme(color_scheme_seed=ft.Colors.TEAL)
+    page.theme = build_app_theme(page)
+    page.dark_theme = build_app_theme(page)
 
     drawer = AppDrawer(page)
     page.drawer = drawer

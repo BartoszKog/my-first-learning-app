@@ -108,3 +108,27 @@ def test_answer_border_width_follows_the_theme_before_mount(restore_theme_mode):
     assert red.side.width == 1
     assert red.side.color == ft.Colors.RED
     assert light_field.border[ft.ControlState.FOCUSED].side.width == 3
+
+
+def test_app_theme_hides_scrollbars_only_on_mobile_platforms():
+    from types import SimpleNamespace
+
+    from learning_app.app import build_app_theme
+
+    for mobile_platform in (ft.PagePlatform.ANDROID, ft.PagePlatform.IOS):
+        theme = build_app_theme(SimpleNamespace(platform=mobile_platform))
+        assert theme.scrollbar_theme is not None
+        assert theme.scrollbar_theme.thickness == 0
+        assert theme.scrollbar_theme.thumb_visibility is False
+        assert theme.scrollbar_theme.track_visibility is False
+        assert theme.scrollbar_theme.thumb_color == ft.Colors.TRANSPARENT
+        assert theme.scrollbar_theme.interactive is False
+
+    for desktop_platform in (
+        ft.PagePlatform.WINDOWS,
+        ft.PagePlatform.LINUX,
+        ft.PagePlatform.MACOS,
+        None,
+    ):
+        theme = build_app_theme(SimpleNamespace(platform=desktop_platform))
+        assert theme.scrollbar_theme is None

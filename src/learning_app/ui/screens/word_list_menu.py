@@ -336,7 +336,7 @@ class WordContainer(ft.Container):
             PartsOfSpeech.ADVERB.value: "Adverb    ",
             WordDefinitions.DEFINITION.value: "Definition ",
             WordDefinitions.WORD.value: "Word        ",
-            EXAMPLE_SENTENCE_COLUMN: "Example    ",
+            EXAMPLE_SENTENCE_COLUMN: "Example   ",
         }
 
         Column_with_words = ft.Column()

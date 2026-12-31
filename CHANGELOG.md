@@ -12,6 +12,7 @@ body and fails if it is missing.
 ## [Unreleased]
 
 ### Added
+- Contributor and repository governance files: `CONTRIBUTING.md`, Individual Contributor License Agreement (`CLA.md`), `SECURITY.md`, pull request template (`.github/PULL_REQUEST_TEMPLATE.md`), and structured bug/feature issue templates (`.github/ISSUE_TEMPLATE/`)
 - Daily SRS flashcard reviews for `Known` (`1/1/0`) cards across learning sets:
   - Decoupled SM-2 scheduling tables (`card_review`, `review_log`) and per-set `learning_set.include_in_reviews` flag with automatic SQLite startup migration; cards auto-enroll due tomorrow when reaching `Known` and keep their SRS schedule across `EditSetMenu` edits (`card_id` preservation), **Set default progress** resets, and `Again` lapses
   - SM-2 scheduler (`data/srs.py`) with `04:00` local study-day rollover, `Again` / `Hard` / `Good` / `Easy` ratings, in-session re-queueing (`Again` ~3 cards, `Hard` at `reps == 0` ~7 cards) without stacking penalties, overdue interval scaling, anti-ease-hell `Good` ease recovery, deterministic interval fuzzing, and interval button previews
@@ -33,6 +34,7 @@ body and fails if it is missing.
 - Transparent light and dark learning-algorithm state graphs (`graph_light.png`, `graph_dark.png`) that match every app background shade on the Info screen and follow `prefers-color-scheme` in `README.md`
 
 ### Changed
+- Relicense the project from MIT to GNU Affero General Public License v3.0 (`AGPL-3.0-or-later`) starting with the upcoming release (`LICENSE`, `pyproject.toml`, `README.md`)
 - Capitalize only the first character of set titles and subtitles (keeping subsequent uppercase letters such as acronyms intact, without imposing a character limit on subtitles), and unify set-naming and suffix helpers in `data/set_naming.py`
 - Derive exported CSV filenames from each set's current title with spaces and letter casing preserved (for example `Demo EN-PL_definitions.csv`), and suggest import titles from both `*_words.csv` / `*_definitions.csv` and plain `.csv` filenames with underscores converted to spaces
 - Improve the learning queue and mastery threshold: cap the active in-progress working set at `3 × queue_size`, schedule due active cards by difficulty cooldown (immediately for `0/0/1`, after ~1 round for `1/0/1`, and after ~2 rounds for `1/0/0` and `1/1/1`), and require 2 consecutive correct answers to reach Known without mistakes or 3 consecutive correct answers after any mistake

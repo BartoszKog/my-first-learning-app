@@ -121,6 +121,75 @@ def test_mastery_bar_legend_uses_single_row_on_wide_and_balanced_3_plus_2_on_nar
     assert narrow_bar.legend_font_size == 14.0
 
 
+def test_mastery_bar_collapses_on_scroll_and_expands_on_tap_or_top_return(
+    monkeypatch: pytest.MonkeyPatch,
+):
+    file_name = "ScrollCollapse_definitions.csv"
+    save_set(
+        _definitions_frame(
+            [
+                {"definition": f"d{i}", "word": f"w{i}", "good": i == 0, "in_a_row": i == 0}
+                for i in range(6)
+            ]
+        ),
+        file_name,
+    )
+    add_new_file(file_name, "Scroll Collapse")
+
+    now = [10.0]
+    monkeypatch.setattr("learning_app.ui.screens.word_list_menu.time.monotonic", lambda: now[0])
+
+    menu = WordListMenu(file_name, width=300)
+    bar = menu.mastery_bar
+    assert bar.collapsed is False
+    assert bar._bar_host.height == bar._BAR_HEIGHT
+    assert bar._header_wrap.opacity == 1.0
+    assert bar._legend_wrap.opacity == 1.0
+    assert bar._body.on_click is None
+
+    # Short lists (insufficient scroll extent) never collapse to avoid scroll-bounce loops.
+    menu._on_list_scroll(SimpleNamespace(pixels=50.0, max_scroll_extent=80.0))
+    assert bar.collapsed is False
+
+    # Scrolling down on a scrollable list collapses header, legend, and border into a thin bar.
+    menu._on_list_scroll(SimpleNamespace(pixels=45.0, max_scroll_extent=400.0))
+    assert bar.collapsed is True
+    assert bar._bar_host.height == bar._BAR_HEIGHT_COLLAPSED
+    assert bar._header_wrap.height == 0
+    assert bar._header_wrap.opacity == 0.0
+    assert bar._legend_wrap.height == 0
+    assert bar._legend_wrap.opacity == 0.0
+    assert bar._body.border.top.color == ft.Colors.TRANSPARENT
+    assert bar._body.on_click is not None
+
+    # Tapping the collapsed bar expands it mid-list and keeps it open until scrolling further down.
+    bar._body.on_click(SimpleNamespace())
+    assert bar.collapsed is False
+    assert bar._body.border.top.color == ft.Colors.OUTLINE_VARIANT
+    assert bar._bar_host.height == bar._BAR_HEIGHT
+
+    now[0] += 1.0
+    menu._on_list_scroll(SimpleNamespace(pixels=55.0, max_scroll_extent=400.0))
+    assert bar.collapsed is False
+
+    # Scrolling down past the manual-expand delta re-collapses smoothly.
+    now[0] += 1.0
+    menu._on_list_scroll(SimpleNamespace(pixels=85.0, max_scroll_extent=400.0))
+    assert bar.collapsed is True
+
+    # Returning to the top expands automatically.
+    now[0] += 1.0
+    menu._on_list_scroll(SimpleNamespace(pixels=4.0, max_scroll_extent=400.0))
+    assert bar.collapsed is False
+
+    # Switching a filter chip resets collapsed state back to expanded.
+    now[0] += 1.0
+    menu._on_list_scroll(SimpleNamespace(pixels=80.0, max_scroll_extent=400.0))
+    assert bar.collapsed is True
+    menu.select_filter("Known")
+    assert bar.collapsed is False
+
+
 def test_learning_charts_render_and_resize_across_narrow_and_wide():
     mastery = SetMasteryCounts(known=10, one_step_left=4, learning=2, retry=2, to_learn=2)
     donut = SetMasteryDonutChart(mastery, width=240)

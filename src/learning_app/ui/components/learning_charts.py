@@ -135,11 +135,17 @@ def _sized_legend_item(
 
 
 class SetMasteryBar(ft.Column):
-    """Bordered 5-state mastery card with card-sized (14px) balanced 1-row (5) or 2-row (3+2) legend."""
+    """Bordered 5-state mastery card with smooth scroll-collapsible compact mode."""
 
     _BAR_HEIGHT = 10.0
+    _BAR_HEIGHT_COLLAPSED = 6.0
     _CARD_PADDING_H = 10.0
     _CARD_PADDING_V = 10.0
+    _HEADER_HEIGHT = 22.0
+    _LEGEND_SINGLE_ROW_HEIGHT = 22.0
+    _LEGEND_TWO_ROW_HEIGHT = 48.0
+    _ANIM_MS = 220
+    _FADE_MS = 160
     # (font_size, swatch_size, gap, est_char_px, single_row_spacing, two_row_spacing)
     _LEGEND_TIERS: tuple[tuple[float, float, float, float, float, float], ...] = (
         (14.0, 11.0, 5.0, 7.4, 14.0, 8.0),
@@ -152,18 +158,81 @@ class SetMasteryBar(ft.Column):
         mastery: SetMasteryCounts | None = None,
         *,
         width: float = 312,
+        on_expand_request: Callable[[], None] | None = None,
     ):
         super().__init__()
         self._mastery = mastery or SetMasteryCounts()
         self._chart_width = max(140.0, float(width))
+        self._on_expand_request = on_expand_request
+        self._collapsed = False
+        self._inner_width = self._compute_inner_width()
         self.spacing = 0
         self.tight = True
         self.width = self._chart_width
         self.legend_rows: list[ft.Row] = []
         self.legend_font_size: float = 14.0
-        self._body = ft.Container(width=self._chart_width)
+
+        size_anim = ft.Animation(self._ANIM_MS, ft.AnimationCurve.EASE_OUT)
+        fade_anim = ft.Animation(self._FADE_MS, ft.AnimationCurve.EASE_OUT)
+
+        self._header_wrap = ft.Container(
+            clip_behavior=ft.ClipBehavior.HARD_EDGE,
+            alignment=ft.Alignment.TOP_CENTER,
+            animate=size_anim,
+            animate_opacity=fade_anim,
+        )
+        self._bar_host = ft.Container(
+            height=self._BAR_HEIGHT,
+            border_radius=5,
+            clip_behavior=ft.ClipBehavior.ANTI_ALIAS,
+            animate=size_anim,
+        )
+        self._legend_wrap = ft.Container(
+            clip_behavior=ft.ClipBehavior.HARD_EDGE,
+            alignment=ft.Alignment.BOTTOM_CENTER,
+            animate=size_anim,
+            animate_opacity=fade_anim,
+        )
+        self._inner_column = ft.Column(
+            controls=[self._header_wrap, self._bar_host, self._legend_wrap],
+            spacing=0,
+            tight=True,
+            horizontal_alignment=ft.CrossAxisAlignment.CENTER,
+        )
+        self._body = ft.Container(
+            content=self._inner_column,
+            width=self._chart_width,
+            border_radius=5,
+            animate=size_anim,
+        )
         self.controls = [self._body]
         self._rebuild()
+
+    @property
+    def collapsed(self) -> bool:
+        return self._collapsed
+
+    def _compute_inner_width(self) -> float:
+        border_width = 1.5 if AppTheme.is_dark_mode() else 3.0
+        return max(
+            100.0,
+            self._chart_width - 2.0 * self._CARD_PADDING_H - 2.0 * border_width,
+        )
+
+    def _handle_body_click(self, _e=None) -> None:
+        if not self._collapsed:
+            return
+        self.set_collapsed(False)
+        if self._on_expand_request is not None:
+            self._on_expand_request()
+
+    def set_collapsed(self, collapsed: bool) -> None:
+        target = bool(collapsed)
+        if target == self._collapsed:
+            return
+        self._collapsed = target
+        self._apply_collapse_style()
+        _safe_update(self)
 
     def set_data(self, mastery: SetMasteryCounts) -> None:
         self._mastery = mastery
@@ -296,16 +365,60 @@ class SetMasteryBar(ft.Column):
         )
         return column, [top_row, bottom_row], font_size
 
+    def _apply_collapse_style(self) -> None:
+        border_width = 1.5 if AppTheme.is_dark_mode() else 3.0
+        legend_expanded_h = (
+            self._LEGEND_SINGLE_ROW_HEIGHT
+            if len(self.legend_rows) <= 1
+            else self._LEGEND_TWO_ROW_HEIGHT
+        )
+        if self._collapsed:
+            self._body.padding = ft.Padding.symmetric(horizontal=0, vertical=2)
+            self._body.border = ft.Border.all(0, ft.Colors.TRANSPARENT)
+            self._body.on_click = self._handle_body_click
+            self._body.tooltip = "Show mastery details"
+            self._inner_column.width = self._chart_width
+
+            self._header_wrap.height = 0
+            self._header_wrap.opacity = 0.0
+            self._header_wrap.margin = ft.Margin.all(0)
+
+            self._bar_host.width = self._chart_width
+            self._bar_host.height = self._BAR_HEIGHT_COLLAPSED
+            self._bar_host.border_radius = 4
+
+            self._legend_wrap.height = 0
+            self._legend_wrap.opacity = 0.0
+            self._legend_wrap.margin = ft.Margin.all(0)
+        else:
+            self._body.padding = ft.Padding.symmetric(
+                horizontal=self._CARD_PADDING_H,
+                vertical=self._CARD_PADDING_V,
+            )
+            self._body.border = ft.Border.all(border_width, ft.Colors.OUTLINE_VARIANT)
+            self._body.on_click = None
+            self._body.tooltip = None
+            self._inner_column.width = self._inner_width
+
+            self._header_wrap.height = self._HEADER_HEIGHT
+            self._header_wrap.opacity = 1.0
+            self._header_wrap.margin = ft.Margin.only(bottom=6)
+
+            self._bar_host.width = self._inner_width
+            self._bar_host.height = self._BAR_HEIGHT
+            self._bar_host.border_radius = 5
+
+            self._legend_wrap.height = legend_expanded_h
+            self._legend_wrap.opacity = 1.0
+            self._legend_wrap.margin = ft.Margin.only(top=8)
+
     def _rebuild(self) -> None:
         colors = learning_palette()
         m = self._mastery
         total = m.total
         pct_known = round(m.known_ratio * 100) if total > 0 else 0
-        border_width = 1.5 if AppTheme.is_dark_mode() else 3.0
-        inner_width = max(
-            100.0,
-            self._chart_width - 2.0 * self._CARD_PADDING_H - 2.0 * border_width,
-        )
+        inner_width = self._compute_inner_width()
+        self._inner_width = inner_width
 
         legend_specs = [
             (colors["known"], "Known"),
@@ -367,34 +480,17 @@ class SetMasteryBar(ft.Column):
                         tooltip=f"{label}: {count} ({pct_val}%)",
                     )
                 )
-            bar_control: ft.Control = ft.Container(
-                content=ft.Row(segments, spacing=1),
-                width=inner_width,
-                height=self._BAR_HEIGHT,
-                border_radius=5,
-                bgcolor=colors["to_learn_track"],
-                clip_behavior=ft.ClipBehavior.ANTI_ALIAS,
-            )
+            self._bar_host.content = ft.Row(segments, spacing=1)
+            self._bar_host.bgcolor = colors["to_learn_track"]
         else:
-            bar_control = ft.Container(
-                width=inner_width,
-                height=self._BAR_HEIGHT,
-                bgcolor=colors["empty_bar"],
-                border_radius=5,
-            )
+            self._bar_host.content = None
+            self._bar_host.bgcolor = colors["empty_bar"]
 
-        self._body.padding = ft.Padding.symmetric(
-            horizontal=self._CARD_PADDING_H,
-            vertical=self._CARD_PADDING_V,
-        )
-        self._body.border = ft.Border.all(border_width, ft.Colors.OUTLINE_VARIANT)
-        self._body.border_radius = 5
-        self._body.content = ft.Column(
-            controls=[header, bar_control, legend_control],
-            spacing=8,
-            tight=True,
-            width=inner_width,
-        )
+        self._header_wrap.width = inner_width
+        self._header_wrap.content = header
+        self._legend_wrap.width = inner_width
+        self._legend_wrap.content = legend_control
+        self._apply_collapse_style()
 
 
 class SetMasteryDonutChart(ft.Column):

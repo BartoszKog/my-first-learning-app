@@ -1,3 +1,5 @@
+import time
+
 import flet as ft
 import pandas as pd
 
@@ -83,6 +85,11 @@ def _status_border(status: str) -> ft.Border:
 _HARDEST_LABEL = "Hardest"
 _EMPTY_HARDEST_MESSAGE = "No mistakes yet."
 _COMPACT_ACTION_BAR_THRESHOLD = 340
+_MASTERY_COLLAPSE_SCROLL_PX = 36.0
+_MASTERY_EXPAND_SCROLL_PX = 8.0
+_MASTERY_MIN_SCROLL_EXTENT_PX = 120.0
+_MASTERY_MANUAL_RECOLLAPSE_DELTA_PX = 24.0
+_MASTERY_TOGGLE_COOLDOWN_S = 0.28
 
 FILTER_CHIP_KEYS: tuple[str, ...] = (
     "All",
@@ -488,9 +495,14 @@ class WordListMenu(ft.Column):
             ),
         )
 
+        self._last_scroll_px = 0.0
+        self._last_mastery_toggle_at = 0.0
+        self._manual_expand_scroll_px: float | None = None
+
         self.mastery_bar = SetMasteryBar(
             count_mastery_from_frame(self.words.words),
             width=width,
+            on_expand_request=self._on_mastery_manual_expand,
         )
         self.bp = self.mastery_bar
 
@@ -563,6 +575,8 @@ class WordListMenu(ft.Column):
         self.lv = ft.ListView(
             expand=True,
             spacing=10,
+            scroll_interval=60,
+            on_scroll=self._on_list_scroll,
         )
 
         self.container = ft.Container(
@@ -580,6 +594,46 @@ class WordListMenu(ft.Column):
         ]
         self._sync_filter_chip_labels()
 
+    def _reset_mastery_scroll_state(self) -> None:
+        self._last_scroll_px = 0.0
+        self._manual_expand_scroll_px = None
+        self.mastery_bar.set_collapsed(False)
+
+    def _on_mastery_manual_expand(self) -> None:
+        self._last_mastery_toggle_at = time.monotonic()
+        self._manual_expand_scroll_px = self._last_scroll_px
+
+    def _on_list_scroll(self, e: ft.OnScrollEvent) -> None:
+        pixels = float(getattr(e, "pixels", 0.0) or 0.0)
+        max_extent = float(getattr(e, "max_scroll_extent", 0.0) or 0.0)
+        self._last_scroll_px = pixels
+
+        now = time.monotonic()
+        if now - self._last_mastery_toggle_at < _MASTERY_TOGGLE_COOLDOWN_S:
+            return
+
+        if pixels <= _MASTERY_EXPAND_SCROLL_PX:
+            self._manual_expand_scroll_px = None
+            if self.mastery_bar.collapsed:
+                self._last_mastery_toggle_at = now
+                self.mastery_bar.set_collapsed(False)
+            return
+
+        if self.mastery_bar.collapsed:
+            return
+
+        if max_extent < _MASTERY_MIN_SCROLL_EXTENT_PX:
+            return
+
+        if self._manual_expand_scroll_px is not None:
+            if pixels < self._manual_expand_scroll_px + _MASTERY_MANUAL_RECOLLAPSE_DELTA_PX:
+                return
+            self._manual_expand_scroll_px = None
+
+        if pixels > _MASTERY_COLLAPSE_SCROLL_PX:
+            self._last_mastery_toggle_at = now
+            self.mastery_bar.set_collapsed(True)
+
     def _make_chip_handler(self, key: str):
         def _handler(_e=None):
             self.select_filter(key)
@@ -593,6 +647,7 @@ class WordListMenu(ft.Column):
         self._selected_filter = key
         for chip_key, chip in self.dict_filter_chips.items():
             chip.selected = chip_key == key
+        self._reset_mastery_scroll_state()
         self.__update_lv()
 
     def _sync_action_bar(self, width: float) -> None:

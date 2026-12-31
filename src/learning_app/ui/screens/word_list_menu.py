@@ -36,6 +36,7 @@ from learning_app.tts import TtsError, TtsNetworkError
 from learning_app.ui.app_session import AppSession
 from learning_app.ui.app_theme import AppTheme
 from learning_app.ui.components.learning_charts import (
+    RETRY_COLOR_DARK,
     SetMasteryBar,
     make_dot_chip,
     state_color,
@@ -56,7 +57,7 @@ from learning_app.ui.route_paths import (
 
 BORDERS = {
     STATE_TO_LEARN: ft.Border.all(1.5, ft.Colors.BLUE_GREY_700),
-    STATE_RETRY: ft.Border.all(1.5, ft.Colors.RED_400),
+    STATE_RETRY: ft.Border.all(1.5, RETRY_COLOR_DARK),
     STATE_LEARNING: ft.Border.all(1.5, ft.Colors.ORANGE_400),
     STATE_ONE_STEP: ft.Border.all(1.5, ft.Colors.ORANGE_400),
     STATE_KNOWN: ft.Border.all(1.5, ft.Colors.GREEN_ACCENT_700),
@@ -97,7 +98,7 @@ COLORS_CHECKS = {
     "All": ft.Colors.TEAL_300,
     "Previous session": ft.Colors.AMBER_400,
     _HARDEST_LABEL: ft.Colors.PURPLE_ACCENT_200,
-    STATE_RETRY: ft.Colors.RED_400,
+    STATE_RETRY: RETRY_COLOR_DARK,
     STATE_LEARNING: ft.Colors.ORANGE_400,
     STATE_TO_LEARN: ft.Colors.BLUE_GREY_400,
     STATE_KNOWN: ft.Colors.TEAL_400,

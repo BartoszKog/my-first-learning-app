@@ -7,6 +7,10 @@ import pytest
 from learning_app.data.constants import StatsColumns, WordDefinitions
 from learning_app.ui.app_theme import AppTheme
 from learning_app.ui.components.controls import WordField
+from learning_app.ui.components.learning_charts import (
+    RETRY_COLOR_DARK,
+    RETRY_COLOR_LIGHT,
+)
 from learning_app.ui.screens.word_list_menu import BORDERS, WordContainer
 
 
@@ -68,7 +72,7 @@ def test_five_state_cards_share_orange_for_learning_and_one_step_left(restore_th
     # 1 step left shares the orange Learning border so users cannot peek at 1-step cards.
     assert one_step.border.top.color == ft.Colors.ORANGE_700
     assert learning.border.top.color == ft.Colors.ORANGE_700
-    assert retry.border.top.color == ft.Colors.RED_600
+    assert retry.border.top.color == RETRY_COLOR_LIGHT
     assert known.border.top.color == ft.Colors.GREEN_ACCENT_700
     assert to_learn.border.top.color == ft.Colors.BLUE_GREY_500
     assert len({c.border.top.color for c in (one_step, learning, retry, known, to_learn)}) == 4
@@ -78,8 +82,10 @@ def test_five_state_cards_share_orange_for_learning_and_one_step_left(restore_th
     AppTheme.theme_mode = ft.ThemeMode.DARK
     dark_one_step = WordContainer(_row(good=True, in_a_row=False, to_learn=False), 250)
     dark_learning = WordContainer(_row(good=True, in_a_row=False, to_learn=True), 250)
+    dark_retry = WordContainer(_row(good=False, in_a_row=False, to_learn=True), 250)
     assert dark_one_step.border.top.color == ft.Colors.ORANGE_400
     assert dark_learning.border.top.color == ft.Colors.ORANGE_400
+    assert dark_retry.border.top.color == RETRY_COLOR_DARK
 
 
 def test_answer_border_width_follows_the_theme_before_mount(restore_theme_mode):

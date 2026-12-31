@@ -29,15 +29,19 @@ from learning_app.ui.components.review_charts import (
     _scale_segment_heights,
 )
 
+RETRY_COLOR_DARK = "#D87A90"
+RETRY_COLOR_LIGHT = "#B84A62"
+
 
 def learning_palette() -> dict[str, str]:
     """Return theme-aware colors for the 5 learning states and combined charts."""
     dark = AppTheme.is_dark_mode()
+    retry_color = RETRY_COLOR_DARK if dark else RETRY_COLOR_LIGHT
     return {
         "known": ft.Colors.TEAL_400 if dark else ft.Colors.TEAL_600,
         "one_step": ft.Colors.BLUE_400 if dark else ft.Colors.BLUE_600,
         "learning": ft.Colors.ORANGE_400 if dark else ft.Colors.ORANGE_700,
-        "retry": ft.Colors.RED_400 if dark else ft.Colors.RED_600,
+        "retry": retry_color,
         "to_learn": ft.Colors.BLUE_GREY_400 if dark else ft.Colors.BLUE_GREY_600,
         "to_learn_border": ft.Colors.BLUE_GREY_700 if dark else ft.Colors.BLUE_GREY_500,
         "to_learn_track": (
@@ -48,7 +52,7 @@ def learning_palette() -> dict[str, str]:
         "sets": ft.Colors.BLUE_400 if dark else ft.Colors.BLUE_600,
         "srs": ft.Colors.TEAL_400 if dark else ft.Colors.TEAL_600,
         "correct": ft.Colors.TEAL_400 if dark else ft.Colors.TEAL_600,
-        "mistakes": ft.Colors.RED_400 if dark else ft.Colors.RED_600,
+        "mistakes": retry_color,
         "muted": ft.Colors.BLUE_GREY_400 if dark else ft.Colors.BLUE_GREY_600,
         "empty_bar": ft.Colors.BLUE_GREY_800 if dark else ft.Colors.BLUE_GREY_200,
         "today_accent": ft.Colors.TEAL_300 if dark else ft.Colors.TEAL_700,

@@ -2,6 +2,7 @@
 name = "learning-app"
 version = "1.0.8"
 description = "Word learning application built with Flet"
+license = "AGPL-3.0-or-later"
 requires-python = ">=3.12, <3.14"
 dependencies = [
     "flet>=1.1.2",

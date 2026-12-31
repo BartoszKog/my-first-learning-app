@@ -193,6 +193,14 @@ The application was created using:
 - **Pandas** - data manipulation library
 - **SQLModel / SQLite** - local storage for sets, progress, and visits
 
+## 🤝 Contributing & License
+
+Contributions are welcome! Please read [CONTRIBUTING.md](CONTRIBUTING.md) before opening a pull request. External contributors are asked to agree to the [Contributor License Agreement (CLA.md)](CLA.md) via the checkbox in the pull request template.
+
+For security vulnerabilities, please follow the private reporting process in [SECURITY.md](SECURITY.md) rather than opening a public issue.
+
+This project is licensed under the **GNU Affero General Public License v3.0 (AGPL-3.0-or-later)** — see [LICENSE](LICENSE) for details.
+
 ---
 
 *Created with ❤️ and Flet (Flutter + Python)*

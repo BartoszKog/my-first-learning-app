@@ -304,11 +304,11 @@ class SetMasteryBar(ft.Column):
         )
 
         legend_specs = [
-            (colors["known"], f"Known {m.known}"),
-            (colors["one_step"], f"1 step {m.one_step_left}"),
-            (colors["learning"], f"Learning {m.learning}"),
-            (colors["retry"], f"Retry {m.retry}"),
-            (colors["to_learn"], f"To learn {m.to_learn}"),
+            (colors["known"], "Known"),
+            (colors["one_step"], "1 step"),
+            (colors["learning"], "Learning"),
+            (colors["retry"], "Retry"),
+            (colors["to_learn"], "To learn"),
         ]
         legend_control, self.legend_rows, resolved_font_size = self._build_balanced_legend(
             legend_specs,

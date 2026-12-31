@@ -90,22 +90,29 @@ def test_mastery_bar_legend_uses_single_row_on_wide_and_balanced_3_plus_2_on_nar
     wide_bar = SetMasteryBar(mastery, width=686)
     assert len(wide_bar.legend_rows) == 1
     assert len(wide_bar.legend_rows[0].controls) == 5
+    assert [item.controls[1].value for item in wide_bar.legend_rows[0].controls] == [
+        "Known",
+        "1 step",
+        "Learning",
+        "Retry",
+        "To learn",
+    ]
     assert wide_bar.legend_font_size == 14.0
     assert wide_bar._body.border is not None
     assert wide_bar._body.border.top.color == ft.Colors.OUTLINE_VARIANT
     assert wide_bar._body.border_radius == 5
 
-    # Standard phone width (~360px viewport -> form_width ~299px) keeps card-sized 14px in 3 + 2.
-    standard_phone_bar = SetMasteryBar(mastery, width=299)
-    assert len(standard_phone_bar.legend_rows) == 2
-    assert [len(r.controls) for r in standard_phone_bar.legend_rows] == [3, 2]
-    assert standard_phone_bar.legend_font_size == 14.0
-
-    # Very narrow phone width (~320px viewport -> form_width ~265px) steps down cleanly in 3 + 2.
+    # Phone widths (320px-390px viewports -> form_width 265px-324px) split 3 + 2 at 14px.
     narrow_bar = SetMasteryBar(mastery, width=265)
     assert len(narrow_bar.legend_rows) == 2
     assert [len(r.controls) for r in narrow_bar.legend_rows] == [3, 2]
-    assert narrow_bar.legend_font_size < 14.0
+    assert narrow_bar.legend_font_size == 14.0
+
+    # Ultra-tight width steps down font size cleanly while preserving balanced 3 + 2 rows.
+    tiny_bar = SetMasteryBar(mastery, width=210)
+    assert len(tiny_bar.legend_rows) == 2
+    assert [len(r.controls) for r in tiny_bar.legend_rows] == [3, 2]
+    assert tiny_bar.legend_font_size < 14.0
 
     # Resizing live transitions cleanly between 2-row and 1-row layouts.
     narrow_bar.set_width(686)

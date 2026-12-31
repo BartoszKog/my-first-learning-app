@@ -144,8 +144,8 @@ class SetMasteryBar(ft.Column):
     _HEADER_HEIGHT = 22.0
     _LEGEND_SINGLE_ROW_HEIGHT = 22.0
     _LEGEND_TWO_ROW_HEIGHT = 48.0
-    _ANIM_MS = 220
-    _FADE_MS = 160
+    _ANIM_MS = 300
+    _FADE_MS = 200
     # (font_size, swatch_size, gap, est_char_px, single_row_spacing, two_row_spacing)
     _LEGEND_TIERS: tuple[tuple[float, float, float, float, float, float], ...] = (
         (14.0, 11.0, 5.0, 7.4, 14.0, 8.0),
@@ -172,7 +172,7 @@ class SetMasteryBar(ft.Column):
         self.legend_rows: list[ft.Row] = []
         self.legend_font_size: float = 14.0
 
-        size_anim = ft.Animation(self._ANIM_MS, ft.AnimationCurve.EASE_OUT)
+        size_anim = ft.Animation(self._ANIM_MS, ft.AnimationCurve.EASE_IN_OUT_CUBIC)
         fade_anim = ft.Animation(self._FADE_MS, ft.AnimationCurve.EASE_OUT)
 
         self._header_wrap = ft.Container(
@@ -199,11 +199,15 @@ class SetMasteryBar(ft.Column):
             tight=True,
             horizontal_alignment=ft.CrossAxisAlignment.CENTER,
         )
+        # Keep on_click permanently attached and avoid toggling tooltip on _body:
+        # adding/removing GestureDetector or Tooltip wrappers recreates Flutter's
+        # AnimatedContainer state and cancels implicit animations.
         self._body = ft.Container(
             content=self._inner_column,
             width=self._chart_width,
             border_radius=5,
             animate=size_anim,
+            on_click=self._handle_body_click,
         )
         self.controls = [self._body]
         self._rebuild()
@@ -375,8 +379,6 @@ class SetMasteryBar(ft.Column):
         if self._collapsed:
             self._body.padding = ft.Padding.symmetric(horizontal=0, vertical=2)
             self._body.border = ft.Border.all(0, ft.Colors.TRANSPARENT)
-            self._body.on_click = self._handle_body_click
-            self._body.tooltip = "Show mastery details"
             self._inner_column.width = self._chart_width
 
             self._header_wrap.height = 0
@@ -396,8 +398,6 @@ class SetMasteryBar(ft.Column):
                 vertical=self._CARD_PADDING_V,
             )
             self._body.border = ft.Border.all(border_width, ft.Colors.OUTLINE_VARIANT)
-            self._body.on_click = None
-            self._body.tooltip = None
             self._inner_column.width = self._inner_width
 
             self._header_wrap.height = self._HEADER_HEIGHT

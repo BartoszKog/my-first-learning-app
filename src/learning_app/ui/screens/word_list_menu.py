@@ -1,5 +1,3 @@
-import time
-
 import flet as ft
 import pandas as pd
 
@@ -85,11 +83,10 @@ def _status_border(status: str) -> ft.Border:
 _HARDEST_LABEL = "Hardest"
 _EMPTY_HARDEST_MESSAGE = "No mistakes yet."
 _COMPACT_ACTION_BAR_THRESHOLD = 340
-_MASTERY_COLLAPSE_SCROLL_PX = 36.0
-_MASTERY_EXPAND_SCROLL_PX = 8.0
-_MASTERY_MIN_SCROLL_EXTENT_PX = 120.0
-_MASTERY_MANUAL_RECOLLAPSE_DELTA_PX = 24.0
-_MASTERY_TOGGLE_COOLDOWN_S = 0.28
+_MASTERY_COLLAPSE_SCROLL_PX = 120.0
+_MASTERY_EXPAND_SCROLL_PX = 12.0
+_MASTERY_MIN_SCROLL_EXTENT_PX = 180.0
+_MASTERY_MANUAL_RECOLLAPSE_DELTA_PX = 36.0
 
 FILTER_CHIP_KEYS: tuple[str, ...] = (
     "All",
@@ -496,7 +493,6 @@ class WordListMenu(ft.Column):
         )
 
         self._last_scroll_px = 0.0
-        self._last_mastery_toggle_at = 0.0
         self._manual_expand_scroll_px: float | None = None
 
         self.mastery_bar = SetMasteryBar(
@@ -575,7 +571,7 @@ class WordListMenu(ft.Column):
         self.lv = ft.ListView(
             expand=True,
             spacing=10,
-            scroll_interval=60,
+            scroll_interval=10,
             on_scroll=self._on_list_scroll,
         )
 
@@ -600,7 +596,6 @@ class WordListMenu(ft.Column):
         self.mastery_bar.set_collapsed(False)
 
     def _on_mastery_manual_expand(self) -> None:
-        self._last_mastery_toggle_at = time.monotonic()
         self._manual_expand_scroll_px = self._last_scroll_px
 
     def _on_list_scroll(self, e: ft.OnScrollEvent) -> None:
@@ -608,14 +603,10 @@ class WordListMenu(ft.Column):
         max_extent = float(getattr(e, "max_scroll_extent", 0.0) or 0.0)
         self._last_scroll_px = pixels
 
-        now = time.monotonic()
-        if now - self._last_mastery_toggle_at < _MASTERY_TOGGLE_COOLDOWN_S:
-            return
-
+        # Always expand immediately on reaching the top — never drop fast scroll-up events.
         if pixels <= _MASTERY_EXPAND_SCROLL_PX:
             self._manual_expand_scroll_px = None
             if self.mastery_bar.collapsed:
-                self._last_mastery_toggle_at = now
                 self.mastery_bar.set_collapsed(False)
             return
 
@@ -631,7 +622,6 @@ class WordListMenu(ft.Column):
             self._manual_expand_scroll_px = None
 
         if pixels > _MASTERY_COLLAPSE_SCROLL_PX:
-            self._last_mastery_toggle_at = now
             self.mastery_bar.set_collapsed(True)
 
     def _make_chip_handler(self, key: str):

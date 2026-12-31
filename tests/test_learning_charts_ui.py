@@ -121,9 +121,7 @@ def test_mastery_bar_legend_uses_single_row_on_wide_and_balanced_3_plus_2_on_nar
     assert narrow_bar.legend_font_size == 14.0
 
 
-def test_mastery_bar_collapses_on_scroll_and_expands_on_tap_or_top_return(
-    monkeypatch: pytest.MonkeyPatch,
-):
+def test_mastery_bar_collapses_on_scroll_and_expands_on_tap_or_top_return():
     file_name = "ScrollCollapse_definitions.csv"
     save_set(
         _definitions_frame(
@@ -136,23 +134,26 @@ def test_mastery_bar_collapses_on_scroll_and_expands_on_tap_or_top_return(
     )
     add_new_file(file_name, "Scroll Collapse")
 
-    now = [10.0]
-    monkeypatch.setattr("learning_app.ui.screens.word_list_menu.time.monotonic", lambda: now[0])
-
     menu = WordListMenu(file_name, width=300)
     bar = menu.mastery_bar
     assert bar.collapsed is False
     assert bar._bar_host.height == bar._BAR_HEIGHT
     assert bar._header_wrap.opacity == 1.0
     assert bar._legend_wrap.opacity == 1.0
-    assert bar._body.on_click is None
+    # on_click stays permanently bound and tooltip stays None so AnimatedContainer isn't recreated.
+    assert bar._body.on_click is not None
+    assert bar._body.tooltip is None
 
     # Short lists (insufficient scroll extent) never collapse to avoid scroll-bounce loops.
-    menu._on_list_scroll(SimpleNamespace(pixels=50.0, max_scroll_extent=80.0))
+    menu._on_list_scroll(SimpleNamespace(pixels=150.0, max_scroll_extent=140.0))
     assert bar.collapsed is False
 
-    # Scrolling down on a scrollable list collapses header, legend, and border into a thin bar.
-    menu._on_list_scroll(SimpleNamespace(pixels=45.0, max_scroll_extent=400.0))
+    # Small downward nudge (e.g. a single light wheel tick) stays expanded.
+    menu._on_list_scroll(SimpleNamespace(pixels=80.0, max_scroll_extent=400.0))
+    assert bar.collapsed is False
+
+    # Scrolling meaningfully down (> 120 px) collapses header, legend, and border into a thin bar.
+    menu._on_list_scroll(SimpleNamespace(pixels=140.0, max_scroll_extent=400.0))
     assert bar.collapsed is True
     assert bar._bar_host.height == bar._BAR_HEIGHT_COLLAPSED
     assert bar._header_wrap.height == 0
@@ -161,31 +162,27 @@ def test_mastery_bar_collapses_on_scroll_and_expands_on_tap_or_top_return(
     assert bar._legend_wrap.opacity == 0.0
     assert bar._body.border.top.color == ft.Colors.TRANSPARENT
     assert bar._body.on_click is not None
+    assert bar._body.tooltip is None
 
-    # Tapping the collapsed bar expands it mid-list and keeps it open until scrolling further down.
-    bar._body.on_click(SimpleNamespace())
+    # Immediate fast flick back to the very top expands without any cooldown drop.
+    menu._on_list_scroll(SimpleNamespace(pixels=0.0, max_scroll_extent=400.0))
     assert bar.collapsed is False
     assert bar._body.border.top.color == ft.Colors.OUTLINE_VARIANT
+
+    # Collapse again, then tap the collapsed bar mid-list to expand manually.
+    menu._on_list_scroll(SimpleNamespace(pixels=150.0, max_scroll_extent=400.0))
+    assert bar.collapsed is True
+    bar._body.on_click(SimpleNamespace())
+    assert bar.collapsed is False
     assert bar._bar_host.height == bar._BAR_HEIGHT
 
-    now[0] += 1.0
-    menu._on_list_scroll(SimpleNamespace(pixels=55.0, max_scroll_extent=400.0))
+    # Small further scroll keeps manually expanded bar open until exceeding the delta.
+    menu._on_list_scroll(SimpleNamespace(pixels=170.0, max_scroll_extent=400.0))
     assert bar.collapsed is False
-
-    # Scrolling down past the manual-expand delta re-collapses smoothly.
-    now[0] += 1.0
-    menu._on_list_scroll(SimpleNamespace(pixels=85.0, max_scroll_extent=400.0))
+    menu._on_list_scroll(SimpleNamespace(pixels=200.0, max_scroll_extent=400.0))
     assert bar.collapsed is True
-
-    # Returning to the top expands automatically.
-    now[0] += 1.0
-    menu._on_list_scroll(SimpleNamespace(pixels=4.0, max_scroll_extent=400.0))
-    assert bar.collapsed is False
 
     # Switching a filter chip resets collapsed state back to expanded.
-    now[0] += 1.0
-    menu._on_list_scroll(SimpleNamespace(pixels=80.0, max_scroll_extent=400.0))
-    assert bar.collapsed is True
     menu.select_filter("Known")
     assert bar.collapsed is False
 

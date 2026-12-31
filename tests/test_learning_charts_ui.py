@@ -281,6 +281,10 @@ def test_set_stats_and_global_stats_screens_render_switch_scopes_and_jump_hardes
     assert menu.dict_filter_chips["Hardest"].selected is True
 
     global_stats = GlobalStatsControl(width=320)
+    assert isinstance(global_stats.scope_row, ft.Container)
+    assert isinstance(global_stats.scope_row.content, ft.Row)
+    assert global_stats.scope_row.content.wrap is False
+    assert global_stats.scope_row.content.scroll == ft.ScrollMode.AUTO
     assert isinstance(global_stats.global_mastery_card.content.controls[0], ft.Column)
     assert global_stats.scope == SCOPE_ALL
     assert global_stats.weekly_card.visible is True

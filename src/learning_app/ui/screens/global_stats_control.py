@@ -125,12 +125,18 @@ class GlobalStatsControl(RoutableScreenMixin, ft.Column):
                 on_select=self._make_scope_handler(SCOPE_SRS),
             ),
         }
-        self.scope_row = ft.Row(
+        self._scope_scroll_row = ft.Row(
             controls=list(self.scope_chips.values()),
             spacing=8,
-            wrap=True,
-            alignment=ft.MainAxisAlignment.CENTER,
+            tight=True,
+            scroll=ft.ScrollMode.AUTO,
+            vertical_alignment=ft.CrossAxisAlignment.CENTER,
+        )
+        self.scope_row = ft.Container(
+            content=self._scope_scroll_row,
             width=width,
+            height=48,
+            alignment=ft.Alignment.CENTER,
         )
 
         # Consistency card (shared across all 3 scopes)

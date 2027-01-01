@@ -136,6 +136,7 @@ def test_mastery_bar_collapses_on_scroll_and_expands_on_tap_or_top_return():
 
     menu = WordListMenu(file_name, width=300)
     bar = menu.mastery_bar
+    assert menu.lv.scroll_interval == 0
     assert bar.collapsed is False
     assert bar._bar_host.height == bar._BAR_HEIGHT
     assert bar._header_wrap.opacity == 1.0
@@ -148,12 +149,16 @@ def test_mastery_bar_collapses_on_scroll_and_expands_on_tap_or_top_return():
     menu._on_list_scroll(SimpleNamespace(pixels=150.0, max_scroll_extent=140.0))
     assert bar.collapsed is False
 
+    # Reset baseline on a scrollable list (max_scroll_extent = 400).
+    menu._reset_mastery_scroll_state()
+    menu._on_list_scroll(SimpleNamespace(pixels=0.0, max_scroll_extent=400.0))
+
     # Small downward nudge (e.g. a single light wheel tick) stays expanded.
     menu._on_list_scroll(SimpleNamespace(pixels=80.0, max_scroll_extent=400.0))
     assert bar.collapsed is False
 
     # Scrolling meaningfully down (> 120 px) collapses header, legend, and border into a thin bar.
-    menu._on_list_scroll(SimpleNamespace(pixels=140.0, max_scroll_extent=400.0))
+    menu._on_list_scroll(SimpleNamespace(pixels=380.0, max_scroll_extent=400.0))
     assert bar.collapsed is True
     assert bar._bar_host.height == bar._BAR_HEIGHT_COLLAPSED
     assert bar._header_wrap.height == 0
@@ -161,28 +166,43 @@ def test_mastery_bar_collapses_on_scroll_and_expands_on_tap_or_top_return():
     assert bar._legend_wrap.height == 0
     assert bar._legend_wrap.opacity == 0.0
     assert bar._body.border.top.color == ft.Colors.TRANSPARENT
-    assert bar._body.on_click is not None
-    assert bar._body.tooltip is None
 
-    # Immediate fast flick back to the very top expands without any cooldown drop.
-    menu._on_list_scroll(SimpleNamespace(pixels=0.0, max_scroll_extent=400.0))
-    assert bar.collapsed is False
+    # Viewport resize clamp near the bottom (max_scroll_extent shrinks 400 -> 318 and
+    # pixels clamps 380 -> 318) must NOT be mistaken for an upward scroll.
+    menu._on_list_scroll(SimpleNamespace(pixels=318.0, max_scroll_extent=318.0))
+    assert bar.collapsed is True
+
+    # Scrolling UP >= 45 px anywhere in the list expands smoothly (Option B).
+    menu._on_list_scroll(SimpleNamespace(pixels=295.0, max_scroll_extent=318.0))
+    assert bar.collapsed is True  # only 23 px up so far
+    menu._on_list_scroll(SimpleNamespace(pixels=265.0, max_scroll_extent=318.0))
+    assert bar.collapsed is False  # total 53 px up -> expanded mid-list!
     assert bar._body.border.top.color == ft.Colors.OUTLINE_VARIANT
 
+    # Re-anchor after expand shifts max_scroll_extent back 318 -> 400.
+    menu._on_list_scroll(SimpleNamespace(pixels=265.0, max_scroll_extent=400.0))
+    assert bar.collapsed is False
+
+    # Scrolling back DOWN >= 45 px re-collapses smoothly.
+    menu._on_list_scroll(SimpleNamespace(pixels=290.0, max_scroll_extent=400.0))
+    assert bar.collapsed is False  # only 25 px down so far
+    menu._on_list_scroll(SimpleNamespace(pixels=320.0, max_scroll_extent=400.0))
+    assert bar.collapsed is True  # total 55 px down -> re-collapsed!
+
+    # Returning near the top (<= 60 px) expands immediately even without hitting 0.0.
+    menu._on_list_scroll(SimpleNamespace(pixels=50.0, max_scroll_extent=400.0))
+    assert bar.collapsed is False
+
     # Collapse again, then tap the collapsed bar mid-list to expand manually.
-    menu._on_list_scroll(SimpleNamespace(pixels=150.0, max_scroll_extent=400.0))
+    menu._on_list_scroll(SimpleNamespace(pixels=200.0, max_scroll_extent=400.0))
     assert bar.collapsed is True
     bar._body.on_click(SimpleNamespace())
     assert bar.collapsed is False
     assert bar._bar_host.height == bar._BAR_HEIGHT
 
-    # Small further scroll keeps manually expanded bar open until exceeding the delta.
-    menu._on_list_scroll(SimpleNamespace(pixels=170.0, max_scroll_extent=400.0))
-    assert bar.collapsed is False
-    menu._on_list_scroll(SimpleNamespace(pixels=200.0, max_scroll_extent=400.0))
-    assert bar.collapsed is True
-
     # Switching a filter chip resets collapsed state back to expanded.
+    menu._on_list_scroll(SimpleNamespace(pixels=260.0, max_scroll_extent=400.0))
+    assert bar.collapsed is True
     menu.select_filter("Known")
     assert bar.collapsed is False
 

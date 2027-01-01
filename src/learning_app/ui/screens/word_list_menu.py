@@ -84,9 +84,10 @@ _HARDEST_LABEL = "Hardest"
 _EMPTY_HARDEST_MESSAGE = "No mistakes yet."
 _COMPACT_ACTION_BAR_THRESHOLD = 340
 _MASTERY_COLLAPSE_SCROLL_PX = 120.0
-_MASTERY_EXPAND_SCROLL_PX = 12.0
+_MASTERY_EXPAND_TOP_PX = 60.0
+_MASTERY_UP_EXPAND_DELTA_PX = 45.0
+_MASTERY_DOWN_COLLAPSE_DELTA_PX = 45.0
 _MASTERY_MIN_SCROLL_EXTENT_PX = 180.0
-_MASTERY_MANUAL_RECOLLAPSE_DELTA_PX = 36.0
 
 FILTER_CHIP_KEYS: tuple[str, ...] = (
     "All",
@@ -493,7 +494,10 @@ class WordListMenu(ft.Column):
         )
 
         self._last_scroll_px = 0.0
-        self._manual_expand_scroll_px: float | None = None
+        self._last_max_extent: float | None = None
+        self._up_scroll_accum = 0.0
+        self._down_scroll_accum = 0.0
+        self._expanded_mid_list = False
 
         self.mastery_bar = SetMasteryBar(
             count_mastery_from_frame(self.words.words),
@@ -568,10 +572,11 @@ class WordListMenu(ft.Column):
         self._sync_action_bar(width)
         self._ctrl_enter_registered = False
 
+        # scroll_interval=0 avoids Flet's leading-edge throttle dropping final px=0.0 events.
         self.lv = ft.ListView(
             expand=True,
             spacing=10,
-            scroll_interval=10,
+            scroll_interval=0,
             on_scroll=self._on_list_scroll,
         )
 
@@ -592,36 +597,83 @@ class WordListMenu(ft.Column):
 
     def _reset_mastery_scroll_state(self) -> None:
         self._last_scroll_px = 0.0
-        self._manual_expand_scroll_px = None
+        self._last_max_extent = None
+        self._up_scroll_accum = 0.0
+        self._down_scroll_accum = 0.0
+        self._expanded_mid_list = False
         self.mastery_bar.set_collapsed(False)
 
     def _on_mastery_manual_expand(self) -> None:
-        self._manual_expand_scroll_px = self._last_scroll_px
+        self._up_scroll_accum = 0.0
+        self._down_scroll_accum = 0.0
+        self._expanded_mid_list = True
 
     def _on_list_scroll(self, e: ft.OnScrollEvent) -> None:
         pixels = float(getattr(e, "pixels", 0.0) or 0.0)
         max_extent = float(getattr(e, "max_scroll_extent", 0.0) or 0.0)
+
+        # When collapsing/expanding resizes ListView, max_scroll_extent shifts and Flutter
+        # may clamp pixels near the bottom; re-anchor without treating that clamp as scroll.
+        extent_changed = (
+            self._last_max_extent is not None
+            and abs(max_extent - self._last_max_extent) > 0.5
+        )
+        self._last_max_extent = max_extent
+        if extent_changed:
+            self._last_scroll_px = pixels
+            self._up_scroll_accum = 0.0
+            self._down_scroll_accum = 0.0
+            if pixels <= _MASTERY_EXPAND_TOP_PX and self.mastery_bar.collapsed:
+                self._expanded_mid_list = False
+                self.mastery_bar.set_collapsed(False)
+            return
+
+        delta = pixels - self._last_scroll_px
         self._last_scroll_px = pixels
 
-        # Always expand immediately on reaching the top — never drop fast scroll-up events.
-        if pixels <= _MASTERY_EXPAND_SCROLL_PX:
-            self._manual_expand_scroll_px = None
+        # Near the top of the list: always stay expanded.
+        if pixels <= _MASTERY_EXPAND_TOP_PX:
+            self._up_scroll_accum = 0.0
+            self._down_scroll_accum = 0.0
+            self._expanded_mid_list = False
             if self.mastery_bar.collapsed:
                 self.mastery_bar.set_collapsed(False)
             return
 
+        if delta < 0:
+            self._up_scroll_accum += -delta
+            self._down_scroll_accum = 0.0
+        elif delta > 0:
+            self._down_scroll_accum += delta
+            self._up_scroll_accum = 0.0
+
+        # Collapsed: expand anywhere in the list after scrolling up >= 45 px.
         if self.mastery_bar.collapsed:
+            if self._up_scroll_accum >= _MASTERY_UP_EXPAND_DELTA_PX:
+                self._up_scroll_accum = 0.0
+                self._down_scroll_accum = 0.0
+                self._expanded_mid_list = True
+                self.mastery_bar.set_collapsed(False)
             return
 
         if max_extent < _MASTERY_MIN_SCROLL_EXTENT_PX:
             return
 
-        if self._manual_expand_scroll_px is not None:
-            if pixels < self._manual_expand_scroll_px + _MASTERY_MANUAL_RECOLLAPSE_DELTA_PX:
-                return
-            self._manual_expand_scroll_px = None
+        # Expanded mid-list (via upward scroll or tap): re-collapse after scrolling down >= 45 px.
+        if self._expanded_mid_list:
+            if (
+                self._down_scroll_accum >= _MASTERY_DOWN_COLLAPSE_DELTA_PX
+                and pixels > _MASTERY_COLLAPSE_SCROLL_PX
+            ):
+                self._expanded_mid_list = False
+                self._down_scroll_accum = 0.0
+                self._up_scroll_accum = 0.0
+                self.mastery_bar.set_collapsed(True)
+            return
 
-        if pixels > _MASTERY_COLLAPSE_SCROLL_PX:
+        if pixels > _MASTERY_COLLAPSE_SCROLL_PX and delta > 0:
+            self._down_scroll_accum = 0.0
+            self._up_scroll_accum = 0.0
             self.mastery_bar.set_collapsed(True)
 
     def _make_chip_handler(self, key: str):

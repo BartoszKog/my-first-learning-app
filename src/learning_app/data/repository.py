@@ -44,6 +44,7 @@ from learning_app.data.models import (
     CardReview,  # noqa: F401 - register table with SQLModel metadata
     LearningSet,
     MigratedCsvFile,
+    PracticeLog,
     ReviewLog,  # noqa: F401 - register table with SQLModel metadata
     SetOpened,
     new_id,
@@ -308,8 +309,11 @@ def save_card_answer(card_id: str, row: pd.Series, *, correct: bool, visit_id: s
     SRS reviews starting tomorrow.
     """
     from learning_app.data.review_service import enroll_card_if_known
+    from learning_app.data.srs import local_review_day
 
     ensure_db()
+    now_utc = _utc_now()
+    practiced_day = local_review_day().isoformat()
     with _session() as session:
         card = session.get(Card, str(card_id))
         if card is None:
@@ -322,6 +326,15 @@ def save_card_answer(card_id: str, row: pd.Series, *, correct: bool, visit_id: s
             card.last_checked_step = next_step
             session.add(learning_set)
         session.add(card)
+        session.add(
+            PracticeLog(
+                card_id=card.id,
+                set_id=card.set_id,
+                correct=bool(correct),
+                practiced_date=practiced_day,
+                practiced_at=now_utc,
+            )
+        )
         enroll_card_if_known(session, card)
         if not visit_id:
             return

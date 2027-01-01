@@ -69,6 +69,7 @@ def _discover_routes(include_deep: bool, stress_file: str) -> list[str]:
     shell_attrs = (
         "HOME_ROUTE",
         "REVIEW_ROUTE",
+        "STATS_ROUTE",
         "IMPORT_EXPORT_ROUTE",
         "SETTINGS_ROUTE",
         "INFO_ROUTE",
@@ -82,6 +83,7 @@ def _discover_routes(include_deep: bool, stress_file: str) -> list[str]:
         for attr in (
             "SET_LEARN_ROUTE",
             "SET_LEARN_SESSION_ROUTE",
+            "SET_STATS_ROUTE",
             "SET_EDIT_ROUTE",
             "SET_SETTINGS_ROUTE",
         ):

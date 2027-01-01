@@ -45,6 +45,10 @@ def _palette() -> dict[str, str]:
         "heat_2": ft.Colors.TEAL_700 if dark else ft.Colors.TEAL_300,
         "heat_3": ft.Colors.TEAL_500,
         "heat_4": ft.Colors.TEAL_300 if dark else ft.Colors.TEAL_700,
+        "heat_blue_1": ft.Colors.BLUE_900 if dark else ft.Colors.BLUE_100,
+        "heat_blue_2": ft.Colors.BLUE_700 if dark else ft.Colors.BLUE_300,
+        "heat_blue_3": ft.Colors.BLUE_500,
+        "heat_blue_4": ft.Colors.BLUE_300 if dark else ft.Colors.BLUE_700,
     }
 
 
@@ -839,10 +843,21 @@ class ActivityHeatmap(ft.Column):
     _ESTIMATED_MONTH_LABEL_WIDTH = 24.0
     _MIN_MONTH_LABEL_GAP = 4.0
 
-    def __init__(self, days: tuple[HeatmapDay, ...] = (), *, width: float = 312):
+    def __init__(
+        self,
+        days: tuple[HeatmapDay, ...] = (),
+        *,
+        width: float = 312,
+        palette: str = "teal",
+        tooltip_formatter=None,
+        empty_message: str = "No review activity recorded yet.",
+    ):
         super().__init__()
         self._days = tuple(days)
         self._chart_width = max(140.0, float(width))
+        self._palette_name = palette if palette in {"teal", "blue"} else "teal"
+        self._tooltip_formatter = tooltip_formatter
+        self._empty_message = empty_message
         self.visible_weeks: int = self.weeks_for_width(self._chart_width)
         self.spacing = 6
         self.tight = True
@@ -861,8 +876,21 @@ class ActivityHeatmap(ft.Column):
         extra_steps = (max_fitting - cls.MIN_WEEKS) // cls.WEEK_STEP
         return min(cls.MAX_WEEKS, cls.MIN_WEEKS + extra_steps * cls.WEEK_STEP)
 
-    def set_data(self, days: tuple[HeatmapDay, ...]) -> None:
+    def set_data(
+        self,
+        days: tuple[HeatmapDay, ...],
+        *,
+        palette: str | None = None,
+        tooltip_formatter=None,
+        empty_message: str | None = None,
+    ) -> None:
         self._days = tuple(days)
+        if palette in {"teal", "blue"}:
+            self._palette_name = palette
+        if tooltip_formatter is not None:
+            self._tooltip_formatter = tooltip_formatter
+        if empty_message is not None:
+            self._empty_message = empty_message
         self._rebuild()
         _safe_update(self)
 
@@ -895,7 +923,7 @@ class ActivityHeatmap(ft.Column):
         if not self._days:
             self.visible_weeks = self.weeks_for_width(self._chart_width)
             self._body.content = ft.Text(
-                "No review activity recorded yet.",
+                self._empty_message,
                 size=12,
                 color=colors["muted"],
             )
@@ -933,13 +961,22 @@ class ActivityHeatmap(ft.Column):
             + num_weeks * self._GAP
         )
 
-        level_colors = (
-            colors["heat_0"],
-            colors["heat_1"],
-            colors["heat_2"],
-            colors["heat_3"],
-            colors["heat_4"],
-        )
+        if self._palette_name == "blue":
+            level_colors = (
+                colors["heat_0"],
+                colors["heat_blue_1"],
+                colors["heat_blue_2"],
+                colors["heat_blue_3"],
+                colors["heat_blue_4"],
+            )
+        else:
+            level_colors = (
+                colors["heat_0"],
+                colors["heat_1"],
+                colors["heat_2"],
+                colors["heat_3"],
+                colors["heat_4"],
+            )
 
         # Month headers positioned on a Stack so 3-letter names never clip inside a 16px column
         stack_width = min(grid_width, self._chart_width)
@@ -1025,8 +1062,11 @@ class ActivityHeatmap(ft.Column):
                     row_cells.append(ft.Container(width=cell_size, height=cell_size))
                     continue
                 lvl = self._level_for_count(entry.count, max_count)
-                noun = "card" if entry.count == 1 else "cards"
-                tip = f"{entry.day.strftime('%b %d, %Y')}: {entry.count} {noun}"
+                if self._tooltip_formatter is not None:
+                    tip = self._tooltip_formatter(entry)
+                else:
+                    noun = "card" if entry.count == 1 else "cards"
+                    tip = f"{entry.day.strftime('%b %d, %Y')}: {entry.count} {noun}"
                 row_cells.append(
                     ft.Container(
                         width=cell_size,

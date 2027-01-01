@@ -74,6 +74,13 @@ Check every area touched by the diff:
      disabled.
    - Background tasks (TTS, timers, cooldowns) cancel or check generation
      counters on card advance and `will_unmount()`.
+   - High-frequency / mostly-no-op event handlers (`on_scroll`, `on_hover`,
+     `on_pan_update`, `on_change`) call `suppress_event_auto_update()` (via
+     `ft.context.mark_update_called()`, never `disable_auto_update()`) so Flet's
+     `after_event` does not run full-page diffs on every event; implicit
+     `ft.Container(animate=...)` animations must not toggle `on_click` or
+     `tooltip` between `None` and a value (which recreates Flutter's
+     `AnimatedContainer` and cancels the animation).
    - **Mandatory Flet 1.x API check:** verify any newly introduced or changed
      Flet control, property, event, enum, or async method using `flet-mcp` or
      `uv run python scripts/flet_api.py api <Symbol>`. Never trust memory.

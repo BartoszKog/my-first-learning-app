@@ -2,7 +2,6 @@ import flet as ft
 import pandas as pd
 
 from learning_app.data.app_data import (
-    PROGRESS_UNITS_PER_WORD,
     AppData,
     get_kind_of_file_and_validate,
     set_default_progress,
@@ -23,50 +22,108 @@ from learning_app.data.example_sentence import (
     filled_sentence,
     preview_parts,
 )
+from learning_app.data.learning_stats_service import (
+    STATE_KNOWN,
+    STATE_LEARNING,
+    STATE_ONE_STEP,
+    STATE_RETRY,
+    STATE_TO_LEARN,
+    classify_card_state,
+    count_mastery_from_frame,
+)
 from learning_app.data.set_settings import EffectiveSetSettings, effective_set_settings
 from learning_app.tts import TtsError, TtsNetworkError
 from learning_app.ui.app_session import AppSession
 from learning_app.ui.app_theme import AppTheme
-from learning_app.ui.components.controls import ProgressBar
+from learning_app.ui.components.learning_charts import (
+    RETRY_COLOR_DARK,
+    SetMasteryBar,
+    make_dot_chip,
+    state_color,
+)
 from learning_app.ui.keyboard_shortcuts import (
     pop_ctrl_enter_action,
     push_ctrl_enter_action,
 )
-from learning_app.ui.layout_host import control_is_on_page
+from learning_app.ui.layout_host import (
+    control_is_on_page,
+    suppress_event_auto_update,
+)
 from learning_app.ui.layout_metrics import LayoutMetrics, LayoutMetricsStore
 from learning_app.ui.navigation import go_back, push_view
 from learning_app.ui.page_functions import create_alert_dialog
-from learning_app.ui.route_paths import SET_LEARN_SESSION_ROUTE, SET_SETTINGS_ROUTE
+from learning_app.ui.route_paths import (
+    SET_LEARN_SESSION_ROUTE,
+    SET_SETTINGS_ROUTE,
+    SET_STATS_ROUTE,
+)
 
 BORDERS = {
-    "To learn": ft.Border.all(1.5, ft.Colors.BLUE_GREY_700),
-    "Learned": ft.Border.all(1.5, ft.Colors.ORANGE_500),
-    "Known": ft.Border.all(1.5, ft.Colors.GREEN_ACCENT_700),
+    STATE_TO_LEARN: ft.Border.all(1.5, ft.Colors.BLUE_GREY_700),
+    STATE_RETRY: ft.Border.all(1.5, RETRY_COLOR_DARK),
+    STATE_LEARNING: ft.Border.all(1.5, ft.Colors.ORANGE_400),
+    STATE_ONE_STEP: ft.Border.all(1.5, ft.Colors.ORANGE_400),
+    STATE_KNOWN: ft.Border.all(1.5, ft.Colors.GREEN_ACCENT_700),
 }
 
 
 def _status_border(status: str) -> ft.Border:
-    """Return a new status border at the active theme width.
+    """Return a new status border at the active theme width and color.
 
     Cards must not share the ``BORDERS`` objects. Those templates stay at the
     dark-mode width, and mutating them only showed up the next time a card
-    was built.
+    was built. ``1 step left`` cards share the orange ``Learning`` border so
+    users cannot peek at which specific cards are one step away from ``Known``.
+    ``Known`` cards keep the classic ``GREEN_ACCENT_700`` border.
     """
     width = 1.5 if AppTheme.is_dark_mode() else 3
-    return ft.Border.all(width, BORDERS[status].top.color)
+    if status == STATE_KNOWN:
+        return ft.Border.all(width, ft.Colors.GREEN_ACCENT_700)
+    visual_status = STATE_LEARNING if status == STATE_ONE_STEP else status
+    return ft.Border.all(width, state_color(visual_status, for_border=True))
 
 
 _HARDEST_LABEL = "Hardest"
 _EMPTY_HARDEST_MESSAGE = "No mistakes yet."
+_COMPACT_ACTION_BAR_THRESHOLD = 340
+_MASTERY_COLLAPSE_SCROLL_PX = 120.0
+_MASTERY_EXPAND_TOP_PX = 60.0
+_MASTERY_UP_EXPAND_DELTA_PX = 45.0
+_MASTERY_DOWN_COLLAPSE_DELTA_PX = 45.0
+_MASTERY_MIN_SCROLL_EXTENT_PX = 180.0
+
+FILTER_CHIP_KEYS: tuple[str, ...] = (
+    "All",
+    "Previous session",
+    _HARDEST_LABEL,
+    STATE_RETRY,
+    STATE_LEARNING,
+    STATE_TO_LEARN,
+    STATE_KNOWN,
+)
 
 COLORS_CHECKS = {
-    "All": ft.Colors.RED_ACCENT_700,
-    "Previous session": ft.Colors.YELLOW_700,
-    _HARDEST_LABEL: ft.Colors.PURPLE_ACCENT_200,
-    "To learn": ft.Colors.LIGHT_BLUE_200,
-    "Learned": ft.Colors.ORANGE_500,
-    "Known": ft.Colors.GREEN_ACCENT_700,
+    "All": ft.Colors.TEAL_300,
+    "Previous session": ft.Colors.AMBER_400,
+    _HARDEST_LABEL: ft.Colors.RED_400,
+    STATE_RETRY: RETRY_COLOR_DARK,
+    STATE_LEARNING: ft.Colors.ORANGE_400,
+    STATE_TO_LEARN: ft.Colors.BLUE_GREY_400,
+    STATE_KNOWN: ft.Colors.TEAL_400,
 }
+
+
+def _chip_dot_color(key: str) -> str:
+    if key in {STATE_KNOWN, STATE_LEARNING, STATE_RETRY, STATE_TO_LEARN}:
+        return state_color(key)
+    dark = AppTheme.is_dark_mode()
+    if key == "All":
+        return ft.Colors.TEAL_300 if dark else ft.Colors.TEAL_700
+    if key == "Previous session":
+        return ft.Colors.AMBER_400 if dark else ft.Colors.AMBER_700
+    if key == _HARDEST_LABEL:
+        return ft.Colors.RED_400 if dark else ft.Colors.RED_600
+    return COLORS_CHECKS.get(key, ft.Colors.BLUE_GREY_400)
 
 _LABEL_COLOR = ft.Colors.BLUE_GREY_500
 _GAP_COLOR_DARK = ft.Colors.TEAL_200
@@ -237,29 +294,23 @@ class WordContainer(ft.Container):
 
         self.padding = 10
 
-        # indicating state (to learn, learned, known)
+        # indicating state across the 5 canonical learning stages
         self.border_radius = 5
 
-        self.to_learn = words_row[StatsColumns.GOOD_ANSWER.value] == False \
-            and words_row[StatsColumns.GOOD_ANSWERS_IN_A_ROW.value] == False \
-            and words_row[StatsColumns.WORD_TO_LEARN.value] == False
-
-        self.known = words_row[StatsColumns.GOOD_ANSWER.value] == True \
-            and words_row[StatsColumns.GOOD_ANSWERS_IN_A_ROW.value] == True \
-            and words_row[StatsColumns.WORD_TO_LEARN.value] == False
+        self.card_state = classify_card_state(
+            words_row[StatsColumns.GOOD_ANSWER.value],
+            words_row[StatsColumns.GOOD_ANSWERS_IN_A_ROW.value],
+            words_row[StatsColumns.WORD_TO_LEARN.value],
+        )
+        self.to_learn = self.card_state == STATE_TO_LEARN
+        self.retry = self.card_state == STATE_RETRY
+        self.learning = self.card_state == STATE_LEARNING
+        self.one_step_left = self.card_state == STATE_ONE_STEP
+        self.known = self.card_state == STATE_KNOWN
 
         self.in_previous_session = was_in_previous_session
         self._settings = settings
-
-        if self.to_learn:
-            # indicating by gray border
-            self.border = _status_border("To learn")
-        elif self.known:
-            # indicating by green border
-            self.border = _status_border("Known")
-        else:
-            # indicating by orange border learned words
-            self.border = _status_border("Learned")
+        self.border = _status_border(self.card_state)
 
         mistakes, _correct, checks = _card_mistake_stats(words_row)
 
@@ -289,7 +340,7 @@ class WordContainer(ft.Container):
             PartsOfSpeech.ADVERB.value: "Adverb    ",
             WordDefinitions.DEFINITION.value: "Definition ",
             WordDefinitions.WORD.value: "Word        ",
-            EXAMPLE_SENTENCE_COLUMN: "Example    ",
+            EXAMPLE_SENTENCE_COLUMN: "Example   ",
         }
 
         Column_with_words = ft.Column()
@@ -394,6 +445,15 @@ class WordContainer(ft.Container):
     def is_to_learn(self):
         return self.to_learn
 
+    def is_retry(self):
+        return self.retry
+
+    def is_learning(self):
+        return self.learning
+
+    def is_one_step_left(self):
+        return self.one_step_left
+
     def is_known(self):
         return self.known
 
@@ -416,49 +476,38 @@ class WordListMenu(ft.Column):
 
         self.words = AppData(file_name)
         self.dict_filter_chips: dict[str, ft.Chip] = {}
+        self._selected_filter: str = "All"
 
-        labels_chips = [
-            "All",
-            "Previous session",
-            _HARDEST_LABEL,
-            "Learned",
-            "To learn",
-            "Known",
-        ]
-
-        def chip_selected(e):
-            # unselecting other chips
-            for label in labels_chips:
-                if label != e.control.label.value:
-                    self.dict_filter_chips[label].selected = False
-
-            self.__update_lv()
-
-        for label in labels_chips:
-            self.dict_filter_chips[label] = ft.Chip(
-                label=ft.Text(label),
-                check_color=COLORS_CHECKS[label],
-                on_select=chip_selected,
-                selected=label == "All",
+        for key in FILTER_CHIP_KEYS:
+            self.dict_filter_chips[key] = make_dot_chip(
+                key,
+                dot_color=_chip_dot_color(key),
+                selected=(key == self._selected_filter),
+                on_select=self._make_chip_handler(key),
             )
 
         self.filter_chips_row = ft.Container(
-            width=width + 30,
-            height=50,
+            width=width,
+            height=48,
             content=ft.ListView(
-                controls=[self.dict_filter_chips[label] for label in labels_chips],
+                controls=[self.dict_filter_chips[key] for key in FILTER_CHIP_KEYS],
                 horizontal=True,
-                spacing=5,
+                spacing=6,
             ),
         )
 
-        self.bp = ProgressBar(
-            qty=self.words.max_progress_points(),
-            start=self.words.progress_points(),
-            word="Progress",
-            div_qty=PROGRESS_UNITS_PER_WORD,
+        self._last_scroll_px = 0.0
+        self._last_max_extent: float | None = None
+        self._up_scroll_accum = 0.0
+        self._down_scroll_accum = 0.0
+        self._expanded_mid_list = False
+
+        self.mastery_bar = SetMasteryBar(
+            count_mastery_from_frame(self.words.words),
             width=width,
+            on_expand_request=self._on_mastery_manual_expand,
         )
+        self.bp = self.mastery_bar
 
         def reset_progress_and_refresh(e):
             set_default_progress(self.file_name)
@@ -471,9 +520,11 @@ class WordListMenu(ft.Column):
         def on_button_click(e):
             if e.control is self.start_button:
                 self.start_learning(e.page)
-            elif e.control is self.back_button:
+            elif e.control in (self.back_button, self.compact_back_button):
                 self._on_back()
                 go_back(e.page)
+            elif e.control is self.stats_button:
+                push_view(e.page, SET_STATS_ROUTE, file=self.file_name)
             elif e.control is self.settings_button:
                 push_view(e.page, SET_SETTINGS_ROUTE, file=self.file_name)
 
@@ -483,41 +534,205 @@ class WordListMenu(ft.Column):
             on_click=on_button_click,
             tooltip="Start (Ctrl+Enter)",
         )
-
         self.back_button = ft.Button(
             content="Back",
             icon=ft.Icons.ARROW_BACK,
             on_click=on_button_click,
             tooltip="Back (Ctrl+B)",
         )
+        def _circular_button(icon: ft.IconData, *, tooltip: str) -> ft.Button:
+            return ft.Button(
+                content=ft.Icon(icon, size=22),
+                width=40,
+                height=40,
+                style=ft.ButtonStyle(
+                    shape=ft.CircleBorder(),
+                    padding=ft.Padding.all(0),
+                ),
+                on_click=on_button_click,
+                tooltip=tooltip,
+            )
+
+        self.compact_back_button = _circular_button(
+            ft.Icons.ARROW_BACK,
+            tooltip="Back (Ctrl+B)",
+        )
+        self.stats_button = _circular_button(
+            ft.Icons.BAR_CHART,
+            tooltip="Set statistics",
+        )
         self.settings_button = ft.FilledTonalIconButton(
             icon=ft.Icons.SETTINGS,
             on_click=on_button_click,
             tooltip="Set settings",
         )
+        self.action_row = ft.Row(
+            controls=[],
+            alignment=ft.MainAxisAlignment.CENTER,
+            vertical_alignment=ft.CrossAxisAlignment.CENTER,
+            spacing=8,
+        )
+        self._sync_action_bar(width)
         self._ctrl_enter_registered = False
 
+        # scroll_interval=0 avoids Flet's leading-edge throttle dropping final px=0.0 events.
         self.lv = ft.ListView(
             expand=True,
             spacing=10,
+            scroll_interval=0,
+            on_scroll=self._on_list_scroll,
         )
 
         self.container = ft.Container(
             content=self.lv,
-            padding=10,
-            width=width + 30,
+            padding=ft.Padding.symmetric(vertical=10, horizontal=0),
+            width=width,
             expand=True,
         )
 
         self.controls = [
-            self.bp,
+            self.mastery_bar,
             self.filter_chips_row,
             self.container,
-            ft.Row(
-                [self.back_button, self.start_button, self.settings_button],
-                alignment=ft.MainAxisAlignment.CENTER,
-            ),
+            self.action_row,
         ]
+        self._sync_filter_chip_labels()
+
+    def _reset_mastery_scroll_state(self) -> None:
+        self._last_scroll_px = 0.0
+        self._last_max_extent = None
+        self._up_scroll_accum = 0.0
+        self._down_scroll_accum = 0.0
+        self._expanded_mid_list = False
+        self.mastery_bar.set_collapsed(False)
+
+    def _on_mastery_manual_expand(self) -> None:
+        self._up_scroll_accum = 0.0
+        self._down_scroll_accum = 0.0
+        self._expanded_mid_list = True
+
+    def _on_list_scroll(self, e: ft.OnScrollEvent) -> None:
+        # Flet 1.x auto-updates the entire page after any event handler that did not
+        # call .update(). With scroll_interval=0, no-op scroll events would otherwise
+        # run full-page tree diffs (~35-50 ms each), queueing UI clicks for seconds.
+        # State transitions explicitly call SetMasteryBar.update() via set_collapsed().
+        suppress_event_auto_update()
+
+        pixels = float(getattr(e, "pixels", 0.0) or 0.0)
+        max_extent = float(getattr(e, "max_scroll_extent", 0.0) or 0.0)
+
+        # When collapsing/expanding resizes ListView, max_scroll_extent shifts and Flutter
+        # may clamp pixels near the bottom; re-anchor without treating that clamp as scroll.
+        extent_changed = (
+            self._last_max_extent is not None
+            and abs(max_extent - self._last_max_extent) > 0.5
+        )
+        self._last_max_extent = max_extent
+        if extent_changed:
+            self._last_scroll_px = pixels
+            self._up_scroll_accum = 0.0
+            self._down_scroll_accum = 0.0
+            if pixels <= _MASTERY_EXPAND_TOP_PX and self.mastery_bar.collapsed:
+                self._expanded_mid_list = False
+                self.mastery_bar.set_collapsed(False)
+            return
+
+        delta = pixels - self._last_scroll_px
+        self._last_scroll_px = pixels
+
+        # Near the top of the list: always stay expanded.
+        if pixels <= _MASTERY_EXPAND_TOP_PX:
+            self._up_scroll_accum = 0.0
+            self._down_scroll_accum = 0.0
+            self._expanded_mid_list = False
+            if self.mastery_bar.collapsed:
+                self.mastery_bar.set_collapsed(False)
+            return
+
+        if delta < 0:
+            self._up_scroll_accum += -delta
+            self._down_scroll_accum = 0.0
+        elif delta > 0:
+            self._down_scroll_accum += delta
+            self._up_scroll_accum = 0.0
+
+        # Collapsed: expand anywhere in the list after scrolling up >= 45 px.
+        if self.mastery_bar.collapsed:
+            if self._up_scroll_accum >= _MASTERY_UP_EXPAND_DELTA_PX:
+                self._up_scroll_accum = 0.0
+                self._down_scroll_accum = 0.0
+                self._expanded_mid_list = True
+                self.mastery_bar.set_collapsed(False)
+            return
+
+        if max_extent < _MASTERY_MIN_SCROLL_EXTENT_PX:
+            return
+
+        # Expanded mid-list (via upward scroll or tap): re-collapse after scrolling down >= 45 px.
+        if self._expanded_mid_list:
+            if (
+                self._down_scroll_accum >= _MASTERY_DOWN_COLLAPSE_DELTA_PX
+                and pixels > _MASTERY_COLLAPSE_SCROLL_PX
+            ):
+                self._expanded_mid_list = False
+                self._down_scroll_accum = 0.0
+                self._up_scroll_accum = 0.0
+                self.mastery_bar.set_collapsed(True)
+            return
+
+        if pixels > _MASTERY_COLLAPSE_SCROLL_PX and delta > 0:
+            self._down_scroll_accum = 0.0
+            self._up_scroll_accum = 0.0
+            self.mastery_bar.set_collapsed(True)
+
+    def _make_chip_handler(self, key: str):
+        def _handler(_e=None):
+            self.select_filter(key)
+
+        return _handler
+
+    def select_filter(self, key: str) -> None:
+        """Select a canonical filter chip by key and refresh the card list."""
+        if key not in self.dict_filter_chips:
+            return
+        self._selected_filter = key
+        for chip_key, chip in self.dict_filter_chips.items():
+            chip.selected = chip_key == key
+        self._reset_mastery_scroll_state()
+        self.__update_lv()
+
+    def _sync_action_bar(self, width: float) -> None:
+        compact = width < _COMPACT_ACTION_BAR_THRESHOLD
+        back_ctrl: ft.Control = self.compact_back_button if compact else self.back_button
+        self.action_row.controls = [
+            back_ctrl,
+            self.start_button,
+            self.stats_button,
+            self.settings_button,
+        ]
+
+    def _filter_counts(self) -> dict[str, int]:
+        mastery = count_mastery_from_frame(self.words.words)
+        prev_count = sum(
+            1 for idx in self.words.words.index if self.words.was_this_index_drawn(idx)
+        )
+        hardest_count = len(_hardest_rows(self.words.words))
+        return {
+            "All": mastery.total,
+            "Previous session": prev_count,
+            _HARDEST_LABEL: hardest_count,
+            STATE_RETRY: mastery.retry,
+            STATE_LEARNING: mastery.learning + mastery.one_step_left,
+            STATE_TO_LEARN: mastery.to_learn,
+            STATE_KNOWN: mastery.known,
+        }
+
+    def _sync_filter_chip_labels(self) -> None:
+        counts = self._filter_counts()
+        for key, chip in self.dict_filter_chips.items():
+            chip.label.value = f"{key} ({counts.get(key, 0)})"
+            if isinstance(chip.leading, ft.Container):
+                chip.leading.bgcolor = _chip_dot_color(key)
 
     def start_learning(self, page=None):
         page = page or self.page
@@ -539,14 +754,18 @@ class WordListMenu(ft.Column):
 
     def __update_lv(self):
         self.lv.controls.clear()
-        for label, chip in self.dict_filter_chips.items():
-            if chip.selected:
-                self.__add_words_to_list_view(label)
+        self.words.refresh()
+        self._sync_filter_chip_labels()
+        selected_key = next(
+            (key for key, chip in self.dict_filter_chips.items() if chip.selected),
+            self._selected_filter,
+        )
+        self._selected_filter = selected_key
+        self.__add_words_to_list_view(selected_key)
         if control_is_on_page(self):
             self.update()
 
     def __add_words_to_list_view(self, label):
-        self.words.refresh()
         settings = effective_set_settings(self.file_name)
         if label == _HARDEST_LABEL:
             hardest = _hardest_rows(self.words.words)
@@ -588,15 +807,16 @@ class WordListMenu(ft.Column):
 
     def __should_add_word(self, label, wc):
         return bool(
-            (label == "Learned" and wc.is_learned())
-            or (label == "To learn" and wc.is_to_learn())
-            or (label == "Known" and wc.is_known())
-            or label == "All"
+            label == "All"
             or (label == "Previous session" and wc.was_in_previous_session())
+            or (label == STATE_RETRY and wc.is_retry())
+            or (label == STATE_LEARNING and (wc.is_learning() or wc.is_one_step_left()))
+            or (label == STATE_TO_LEARN and wc.is_to_learn())
+            or (label == STATE_KNOWN and wc.is_known())
         )
 
     def __update_bp(self):
-        self.bp.set_certain_qty(self.words.progress_points())
+        self.mastery_bar.set_data(count_mastery_from_frame(self.words.words))
         if control_is_on_page(self):
             self.update()
 
@@ -617,10 +837,10 @@ class WordListMenu(ft.Column):
         if metrics is None:
             metrics = LayoutMetricsStore.refresh(self.page)
         self._content_width = metrics.form_width
-        list_width = metrics.form_width + 30
-        self.container.width = list_width
-        self.filter_chips_row.width = list_width
-        self.bp.width = metrics.form_width
+        self.container.width = metrics.form_width
+        self.filter_chips_row.width = metrics.form_width
+        self.mastery_bar.set_width(metrics.form_width)
+        self._sync_action_bar(metrics.form_width)
         if control_is_on_page(self):
             self.update()
 

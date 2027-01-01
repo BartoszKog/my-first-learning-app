@@ -135,7 +135,7 @@ def test_settings_includes_tts_section(restore_tts_preferences):
         row.controls[0].value
         for row in screen.tts_speakers_definitions_preview.content.controls
     ]
-    assert definition_labels == ["Definition ", "Word        ", "Example    "]
+    assert definition_labels == ["Definition ", "Word        ", "Example   "]
     assert _speaker_icon_count(screen.tts_speakers_formations_preview) == 3
     assert _speaker_icon_count(screen.tts_speakers_definitions_preview) == 2
     assert screen.tts_section.controls == [

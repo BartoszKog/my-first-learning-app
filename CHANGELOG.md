@@ -12,6 +12,13 @@ body and fails if it is missing.
 ## [Unreleased]
 
 ### Added
+- Learning statistics, 5-state mastery visualization, and unified activity charts:
+  - Per-check `practice_log` SQLite table (with historical fallback to `set_opened` visits) and `data/learning_stats_service.py` providing canonical 5-state card classification (`Known`, `1 step left`, `Learning`, `Retry`, `To learn`), per-set accuracy/session stats, and combined Learning + SRS activity aggregation
+  - Upgraded `WordListMenu` with `SetMasteryBar` (bordered 5-state segmented mastery bar with card-sized balanced 1-row or 3+2 legend), dot-led filter chips with live counts (`All`, `Previous session`, `Hardest`, `Retry`, `Learning`, `To learn`, `Known` — grouping `1 step left` and `Learning` under one `Learning` chip and shared orange border so users cannot peek at 1-step-left cards), and a responsive 4-button action bar that collapses **Back** to an icon button on narrow phones while keeping **Start** prominent beside **Set statistics** and **Set settings**
+  - Upgraded Home `ContentTile` bottom 5 px progress strip to display proportional 5-state mastery segments
+  - New Deep **Set statistics** screen (`/set/stats`, `SetStatsControl`) with overview KPIs, 5-state mastery donut, accuracy bar with a **Show Hardest** jump-back shortcut, and a 7-session stacked bar chart (`Correct / Mistakes` vs `Accuracy %`)
+  - New Shell **Statistics** screen (`/stats`, `GlobalStatsControl`, in the navigation drawer) unifying Learning sets and SRS reviews behind `All`, `Learning sets`, and `SRS reviews` scope chips (combined streak & consistency heatmap, 7-day stacked activity bar, global 5-state mastery, overall accuracy, and SRS charts)
+  - Hide scrollbars globally on Android and iOS via `Theme.scrollbar_theme` in `app.py` so scrollable `Column`/`Row` screens (such as Statistics, Set statistics, and Daily reviews) stay clean on mobile while keeping scrollbars on desktop
 - Contributor and repository governance files: `CONTRIBUTING.md`, Individual Contributor License Agreement (`CLA.md`), `SECURITY.md`, pull request template (`.github/PULL_REQUEST_TEMPLATE.md`), and structured bug/feature issue templates (`.github/ISSUE_TEMPLATE/`)
 - Daily SRS flashcard reviews for `Known` (`1/1/0`) cards across learning sets:
   - Decoupled SM-2 scheduling tables (`card_review`, `review_log`) and per-set `learning_set.include_in_reviews` flag with automatic SQLite startup migration; cards auto-enroll due tomorrow when reaching `Known` and keep their SRS schedule across `EditSetMenu` edits (`card_id` preservation), **Set default progress** resets, and `Again` lapses

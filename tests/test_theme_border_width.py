@@ -7,6 +7,10 @@ import pytest
 from learning_app.data.constants import StatsColumns, WordDefinitions
 from learning_app.ui.app_theme import AppTheme
 from learning_app.ui.components.controls import WordField
+from learning_app.ui.components.learning_charts import (
+    RETRY_COLOR_DARK,
+    RETRY_COLOR_LIGHT,
+)
 from learning_app.ui.screens.word_list_menu import BORDERS, WordContainer
 
 
@@ -17,7 +21,7 @@ def restore_theme_mode():
     AppTheme.theme_mode = theme_mode
 
 
-def _row(*, good: bool, in_a_row: bool) -> pd.Series:
+def _row(*, good: bool, in_a_row: bool, to_learn: bool = False) -> pd.Series:
     return pd.Series(
         {
             WordDefinitions.DEFINITION.value: "control someone",
@@ -25,7 +29,7 @@ def _row(*, good: bool, in_a_row: bool) -> pd.Series:
             StatsColumns.CORRECT_ANSWERS.value: 0,
             StatsColumns.GOOD_ANSWER.value: good,
             StatsColumns.GOOD_ANSWERS_IN_A_ROW.value: in_a_row,
-            StatsColumns.WORD_TO_LEARN.value: False,
+            StatsColumns.WORD_TO_LEARN.value: to_learn,
         }
     )
 
@@ -54,12 +58,34 @@ def test_word_card_uses_the_new_theme_width_on_the_first_build(restore_theme_mod
     assert _widths(light_card.border) == {3}
 
 
-def test_learned_card_keeps_its_color_at_the_light_width(restore_theme_mode):
+def test_five_state_cards_share_orange_for_learning_and_one_step_left(restore_theme_mode):
     AppTheme.theme_mode = ft.ThemeMode.LIGHT
-    card = WordContainer(_row(good=True, in_a_row=False), 250)
-    assert _widths(card.border) == {3}
-    assert card.border.top.color == ft.Colors.ORANGE_500
-    assert card.border is not BORDERS["Learned"]
+    one_step = WordContainer(_row(good=True, in_a_row=False, to_learn=False), 250)
+    learning = WordContainer(_row(good=True, in_a_row=False, to_learn=True), 250)
+    retry = WordContainer(_row(good=False, in_a_row=False, to_learn=True), 250)
+    known = WordContainer(_row(good=True, in_a_row=True, to_learn=False), 250)
+    to_learn = WordContainer(_row(good=False, in_a_row=False, to_learn=False), 250)
+
+    for card in (one_step, learning, retry, known, to_learn):
+        assert _widths(card.border) == {3}
+
+    # 1 step left shares the orange Learning border so users cannot peek at 1-step cards.
+    assert one_step.border.top.color == ft.Colors.ORANGE_700
+    assert learning.border.top.color == ft.Colors.ORANGE_700
+    assert retry.border.top.color == RETRY_COLOR_LIGHT
+    assert known.border.top.color == ft.Colors.GREEN_ACCENT_700
+    assert to_learn.border.top.color == ft.Colors.BLUE_GREY_500
+    assert len({c.border.top.color for c in (one_step, learning, retry, known, to_learn)}) == 4
+    assert learning.border is not BORDERS["Learning"]
+    assert one_step.border is not BORDERS["1 step left"]
+
+    AppTheme.theme_mode = ft.ThemeMode.DARK
+    dark_one_step = WordContainer(_row(good=True, in_a_row=False, to_learn=False), 250)
+    dark_learning = WordContainer(_row(good=True, in_a_row=False, to_learn=True), 250)
+    dark_retry = WordContainer(_row(good=False, in_a_row=False, to_learn=True), 250)
+    assert dark_one_step.border.top.color == ft.Colors.ORANGE_400
+    assert dark_learning.border.top.color == ft.Colors.ORANGE_400
+    assert dark_retry.border.top.color == RETRY_COLOR_DARK
 
 
 def test_answer_border_width_follows_the_theme_before_mount(restore_theme_mode):
@@ -82,3 +108,27 @@ def test_answer_border_width_follows_the_theme_before_mount(restore_theme_mode):
     assert red.side.width == 1
     assert red.side.color == ft.Colors.RED
     assert light_field.border[ft.ControlState.FOCUSED].side.width == 3
+
+
+def test_app_theme_hides_scrollbars_only_on_mobile_platforms():
+    from types import SimpleNamespace
+
+    from learning_app.app import build_app_theme
+
+    for mobile_platform in (ft.PagePlatform.ANDROID, ft.PagePlatform.IOS):
+        theme = build_app_theme(SimpleNamespace(platform=mobile_platform))
+        assert theme.scrollbar_theme is not None
+        assert theme.scrollbar_theme.thickness == 0
+        assert theme.scrollbar_theme.thumb_visibility is False
+        assert theme.scrollbar_theme.track_visibility is False
+        assert theme.scrollbar_theme.thumb_color == ft.Colors.TRANSPARENT
+        assert theme.scrollbar_theme.interactive is False
+
+    for desktop_platform in (
+        ft.PagePlatform.WINDOWS,
+        ft.PagePlatform.LINUX,
+        ft.PagePlatform.MACOS,
+        None,
+    ):
+        theme = build_app_theme(SimpleNamespace(platform=desktop_platform))
+        assert theme.scrollbar_theme is None

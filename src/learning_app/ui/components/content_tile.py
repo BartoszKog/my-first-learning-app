@@ -4,7 +4,6 @@ from sqlalchemy.exc import SQLAlchemyError
 from learning_app.data.app_data import (
     delate_set,
     get_kind_of_file_and_validate,
-    get_set_learn_progress,
     record_set_use,
     set_default_progress,
     set_file_exists,
@@ -14,7 +13,6 @@ from learning_app.data.constants import TITLE_MAX_LENGTH
 from learning_app.data.repository import export_set_csv_bytes
 from learning_app.data.set_naming import build_export_file_name, capitalize_first
 from learning_app.ui.app_session import AppSession
-from learning_app.ui.app_theme import AppTheme
 from learning_app.ui.layout_metrics import LayoutMetricsStore
 from learning_app.ui.navigation import push_view
 from learning_app.ui.page_functions import create_alert_dialog
@@ -242,29 +240,36 @@ class ContentTile(ft.Card):
         return pattern.lower() in self.title.lower()
 
     def __create_progress_bar(self):
-        units, max_units = get_set_learn_progress(self.file_name)
-        ratio = (units / max_units) if max_units else 0.0
-        complete = max_units > 0 and units == max_units
-        if complete:
-            color = ft.Colors.TEAL_800
-            bgcolor = ft.Colors.TEAL_900
-        elif AppTheme.is_dark_mode():
-            color = ft.Colors.GREY_400
-            bgcolor = ft.Colors.GREY_700
-        else:
-            color = ft.Colors.GREY_500
-            bgcolor = ft.Colors.GREY_300
+        from learning_app.data.learning_stats_service import get_set_mastery_counts
+        from learning_app.ui.components.learning_charts import learning_palette
+
+        mastery = get_set_mastery_counts(self.file_name)
+        colors = learning_palette()
+        track_color = colors["to_learn_track"]
+        if mastery.total <= 0:
+            return ft.Container(
+                height=5,
+                bgcolor=track_color,
+                padding=0,
+                margin=0,
+            )
+
+        segment_specs = (
+            (mastery.known, colors["known"]),
+            (mastery.one_step_left, colors["one_step"]),
+            (mastery.learning, colors["learning"]),
+            (mastery.retry, colors["retry"]),
+            (mastery.to_learn, track_color),
+        )
+        segments = [
+            ft.Container(expand=count, height=5, bgcolor=color)
+            for count, color in segment_specs
+            if count > 0
+        ]
         return ft.Container(
-            content=ft.ProgressBar(
-                value=ratio,
-                bar_height=5,
-                color=color,
-                bgcolor=bgcolor,
-                border_radius=0,
-                track_gap=0,
-                year_2023=True,
-            ),
+            content=ft.Row(segments, spacing=0),
             height=5,
+            bgcolor=track_color,
             padding=0,
             margin=0,
         )

@@ -91,6 +91,7 @@ def _card_footer(card: WordContainer) -> str | None:
 
 
 def test_hardest_chip_is_positioned_after_previous_session():
+    AppData.delete_last_group_of_indexes()
     file_name = "Order_definitions.csv"
     save_set(
         _definitions_frame([{"definition": "d1", "word": "w1"}]),
@@ -101,9 +102,20 @@ def test_hardest_chip_is_positioned_after_previous_session():
     menu = WordListMenu(file_name)
     labels = [chip.label.value for chip in menu.filter_chips_row.content.controls]
 
-    assert labels == ["All", "Previous session", "Hardest", "Learned", "To learn", "Known"]
-    assert COLORS_CHECKS["Hardest"] == ft.Colors.PURPLE_ACCENT_200
-    assert menu.dict_filter_chips["Hardest"].check_color == ft.Colors.PURPLE_ACCENT_200
+    assert labels == [
+        "All (1)",
+        "Previous session (0)",
+        "Hardest (0)",
+        "Retry (0)",
+        "Learning (0)",
+        "To learn (1)",
+        "Known (0)",
+    ]
+    assert COLORS_CHECKS["Hardest"] == ft.Colors.RED_400
+    hardest_chip = menu.dict_filter_chips["Hardest"]
+    assert hardest_chip.show_checkmark is False
+    assert isinstance(hardest_chip.leading, ft.Container)
+    assert hardest_chip.leading.bgcolor in {ft.Colors.RED_400, ft.Colors.RED_600}
 
 
 def test_hardest_ranks_by_mistakes_then_lower_accuracy_and_includes_known():
@@ -242,7 +254,7 @@ def test_mistake_footer_appears_only_in_hardest_view():
             "1 mistake · 67% correct",
         ]
 
-        for other_chip in ("All", "Previous session", "Learned", "Known"):
+        for other_chip in ("All", "Previous session", "Retry", "Known"):
             _select_chip(menu, other_chip)
             assert menu.lv.controls
             assert all(_card_footer(c) is None for c in menu.lv.controls)

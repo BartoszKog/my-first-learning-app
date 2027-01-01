@@ -12,6 +12,7 @@ from learning_app.ui.route_paths import (
     INFO_ROUTE,
     REVIEW_ROUTE,
     SETTINGS_ROUTE,
+    STATS_ROUTE,
 )
 
 
@@ -44,6 +45,13 @@ SHELL_CHROME: dict[str, ShellChromeConfig] = {
     HOME_ROUTE: ShellChromeConfig(appbar_title="__greeting__"),
     REVIEW_ROUTE: ShellChromeConfig(
         appbar_title="Daily reviews",
+        appbar_menu_leading=True,
+        bottom_appbar_visible=False,
+        fab_visible=False,
+        search_button_visible=False,
+    ),
+    STATS_ROUTE: ShellChromeConfig(
+        appbar_title="Statistics",
         appbar_menu_leading=True,
         bottom_appbar_visible=False,
         fab_visible=False,

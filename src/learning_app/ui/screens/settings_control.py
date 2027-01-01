@@ -100,7 +100,7 @@ def _definitions_preview_rows(
             "Word        ", "apple", show_speaker=show_word_speaker
         ),
         _preview_field_row(
-            "Example    ",
+            "Example   ",
             "I eat an apple.",
             show_speaker=show_example_speaker,
         ),

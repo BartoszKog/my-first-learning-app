@@ -63,7 +63,7 @@ def test_definition_card_shows_the_filled_example():
     assert [row.controls[0].value for row in rows] == [
         "Definition ",
         "Word        ",
-        "Example    ",
+        "Example   ",
     ]
     example = rows[2].controls[1]
     assert _shown(example) == "I keep him in line."

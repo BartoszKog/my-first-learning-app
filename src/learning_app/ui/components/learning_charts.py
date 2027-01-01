@@ -28,6 +28,7 @@ from learning_app.ui.components.review_charts import (
     _safe_update,
     _scale_segment_heights,
 )
+from learning_app.ui.layout_host import suppress_event_auto_update
 
 RETRY_COLOR_DARK = "#D87A90"
 RETRY_COLOR_LIGHT = "#B84A62"
@@ -224,12 +225,7 @@ class SetMasteryBar(ft.Column):
         )
 
     def _handle_body_click(self, _e=None) -> None:
-        try:
-            _ = ft.context.page
-        except RuntimeError:
-            pass
-        else:
-            ft.context.mark_update_called()
+        suppress_event_auto_update()
         if not self._collapsed:
             return
         self.set_collapsed(False)

@@ -25,6 +25,27 @@ def control_is_on_page(control: ft.Control) -> bool:
         return False
 
 
+def suppress_event_auto_update() -> None:
+    """Skip Flet 1.x's post-event full-page auto-update for the active callback.
+
+    In Flet 1.x, returning from an event handler without calling ``.update()``
+    causes ``Session.after_event`` to run a full ``page.update()`` diff over
+    the entire control tree. Call this helper at the start of high-frequency or
+    mostly-no-op handlers (such as ``on_scroll``), then call ``.update()``
+    explicitly on only the specific control whose state changed.
+
+    Uses ``ft.context.mark_update_called()`` (automatically reset after the
+    event) instead of ``disable_auto_update()`` so ``auto_update_enabled`` is
+    never mutated for other handlers, and guards on ``ft.context.page`` so
+    direct unit-test calls outside a Flet session are no-ops.
+    """
+    try:
+        _ = ft.context.page
+    except RuntimeError:
+        return
+    ft.context.mark_update_called()
+
+
 def wrap_safe_area(
     content: ft.Control,
     *,

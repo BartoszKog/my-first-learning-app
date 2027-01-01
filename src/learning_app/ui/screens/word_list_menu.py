@@ -45,7 +45,10 @@ from learning_app.ui.keyboard_shortcuts import (
     pop_ctrl_enter_action,
     push_ctrl_enter_action,
 )
-from learning_app.ui.layout_host import control_is_on_page
+from learning_app.ui.layout_host import (
+    control_is_on_page,
+    suppress_event_auto_update,
+)
 from learning_app.ui.layout_metrics import LayoutMetrics, LayoutMetricsStore
 from learning_app.ui.navigation import go_back, push_view
 from learning_app.ui.page_functions import create_alert_dialog
@@ -608,26 +611,12 @@ class WordListMenu(ft.Column):
         self._down_scroll_accum = 0.0
         self._expanded_mid_list = True
 
-    @staticmethod
-    def _suppress_event_auto_update() -> None:
-        """Skip Flet's post-event full-page auto-update for the active callback.
-
-        Marks this handler as having handled its own updates so ``after_event``
-        skips ``page.update()`` and resets the flag immediately afterward, without
-        mutating ``auto_update_enabled`` for any other handler or task.
-        """
-        try:
-            _ = ft.context.page
-        except RuntimeError:
-            return
-        ft.context.mark_update_called()
-
     def _on_list_scroll(self, e: ft.OnScrollEvent) -> None:
         # Flet 1.x auto-updates the entire page after any event handler that did not
         # call .update(). With scroll_interval=0, no-op scroll events would otherwise
         # run full-page tree diffs (~35-50 ms each), queueing UI clicks for seconds.
         # State transitions explicitly call SetMasteryBar.update() via set_collapsed().
-        self._suppress_event_auto_update()
+        suppress_event_auto_update()
 
         pixels = float(getattr(e, "pixels", 0.0) or 0.0)
         max_extent = float(getattr(e, "max_scroll_extent", 0.0) or 0.0)

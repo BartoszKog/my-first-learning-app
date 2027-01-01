@@ -389,3 +389,93 @@ def test_set_stats_and_global_stats_screens_render_switch_scopes_and_jump_hardes
 
     global_stats.apply_layout(_metrics(1280, 680, settings_width=640))
     assert global_stats.consistency_card.width == 640
+
+
+async def test_word_list_menu_scroll_disables_full_page_auto_update(
+    monkeypatch: pytest.MonkeyPatch,
+):
+    from flet.controls.context import _context_page
+    from flet.messaging.connection import Connection
+    from flet.messaging.session import Session
+    from flet.pubsub.pubsub_hub import PubSubHub
+
+    from learning_app.ui.app_chrome import AppChrome
+
+    class _DummyConn(Connection):
+        def __init__(self) -> None:
+            super().__init__()
+            self.pubsubhub = PubSubHub()
+
+        def send_message(self, message) -> None:
+            pass
+
+    file_name = "ScrollPerf_definitions.csv"
+    save_set(
+        _definitions_frame(
+            [
+                {"definition": f"def {i}", "word": f"w{i}", "to_learn": True}
+                for i in range(15)
+            ]
+        ),
+        file_name,
+    )
+    add_new_file(file_name, "Scroll Perf")
+
+    monkeypatch.setattr(AppChrome, "_appbar", ft.AppBar())
+    monkeypatch.setattr(AppChrome, "_bottom_appbar", ft.BottomAppBar())
+
+    session = Session(_DummyConn())
+    page = session.page
+    menu = WordListMenu(file_name, width=600)
+    page.views[0].controls.append(menu)
+    token = _context_page.set(page)
+    try:
+        session.get_page_patch()
+
+        patched_controls: list[object] = []
+        orig_patch = session.patch_control
+
+        def _spy_patch(control, *args, **kwargs):
+            patched_controls.append(control)
+            return orig_patch(control, *args, **kwargs)
+
+        monkeypatch.setattr(session, "patch_control", _spy_patch)
+
+        # No-op scroll events below collapse threshold must NOT trigger full-page auto-update.
+        for px in (10.0, 20.0, 30.0, 40.0):
+            await session.dispatch_event(
+                menu.lv._i,
+                "scroll",
+                {
+                    "event_type": "update",
+                    "pixels": px,
+                    "min_scroll_extent": 0.0,
+                    "max_scroll_extent": 1200.0,
+                    "viewport_dimension": 600.0,
+                    "scroll_delta": 10.0,
+                },
+            )
+        assert patched_controls == []
+        assert menu.mastery_bar.collapsed is False
+
+        # Crossing collapse threshold patches ONLY SetMasteryBar, never the whole Page.
+        await session.dispatch_event(
+            menu.lv._i,
+            "scroll",
+            {
+                "event_type": "update",
+                "pixels": 160.0,
+                "min_scroll_extent": 0.0,
+                "max_scroll_extent": 1200.0,
+                "viewport_dimension": 600.0,
+                "scroll_delta": 120.0,
+            },
+        )
+        assert menu.mastery_bar.collapsed is True
+        assert patched_controls == [menu.mastery_bar]
+
+        # Global auto-update default remains enabled for all other handlers.
+        assert ft.context.auto_update_enabled() is True
+    finally:
+        _context_page.reset(token)
+

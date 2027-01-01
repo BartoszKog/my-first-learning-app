@@ -224,6 +224,12 @@ class SetMasteryBar(ft.Column):
         )
 
     def _handle_body_click(self, _e=None) -> None:
+        try:
+            _ = ft.context.page
+        except RuntimeError:
+            pass
+        else:
+            ft.context.mark_update_called()
         if not self._collapsed:
             return
         self.set_collapsed(False)
